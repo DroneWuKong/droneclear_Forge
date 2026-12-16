@@ -1447,9 +1447,9 @@ SEO_META = {
         'drone build planner, FPV parts database, drone compatibility, NDAA compliant drones, Blue UAS, drone components',
     ),
     'index.html': (
-        'Model Builder — Forge Drone Build Planner',
-        'Plan drone builds from __PART_COUNT__+ component records with rule-based compatibility checks. Flight controllers, ESCs, motors, frames, and more.',
-        'drone model builder, FPV build tool, drone parts compatibility, flight controller selector',
+        'Drone Builder — Plan Parts & Check Compatibility | UAS Forge',
+        'Build a drone parts list from __PART_COUNT__+ component records. Compare frames, motors, ESCs, and flight controllers; review recorded compatibility and cost before choosing parts.',
+        'drone builder, drone build planner, FPV parts list, drone parts compatibility',
     ),
     'wingman.html': (
         'Wingman AI — Drone Troubleshooter & Wiring Analyzer',
