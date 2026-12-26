@@ -382,7 +382,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
     const SKIP_KEYS = new Set(['pid','name','description','link','links','image_file','approx_price',
         'approx_price_uah','approx_price_usd','tags','category','manufacturer','schema_data',
         'source','compatibility','lua_name','layout_file','upload_methods','min_fw_version',
-        'freq_band_raw','compliance','ndaa_note','country']);
+        'freq_band_raw','catalog_sample_mass','compliance','ndaa_note','country']);
 
     // Priority fields shown first with nice labels + formatting
     const PRIORITY_FIELDS = [
@@ -651,6 +651,14 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
     // ── Global search logic ──
     let globalSearchTimeout = null;
 
+    function searchText(p) {
+        const codes = p.catalog_identifiers;
+        return [p.name, p.manufacturer, p.description, p.pid, p.tags?.join(' '),
+            codes?.part_number, codes?.model, codes?.sku, codes?.gtin, p.hardware_revision,
+            p.catalog_hardware?.model, p.catalog_hardware?.target]
+            .filter(Boolean).join(' ').toLowerCase();
+    }
+
     function runGlobalSearch(query) {
         const q = query.trim().toLowerCase();
         const meta = document.getElementById('global-search-meta');
@@ -669,8 +677,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         const results = [];
         for (const [slug, parts] of Object.entries(allComponents)) {
             for (const p of parts) {
-                const searchStr = [p.name, p.manufacturer, p.description, p.pid, p.tags?.join(' ')].filter(Boolean).join(' ').toLowerCase();
-                if (searchStr.includes(q)) {
+                if (searchText(p).includes(q)) {
                     results.push({ ...p, _category: slug });
                 }
             }
@@ -1316,7 +1323,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         const sort = document.getElementById('list-sort')?.value || 'default';
 
         let filtered = currentParts;
-        if (q) filtered = filtered.filter(p => (p.name + ' ' + p.manufacturer + ' ' + p.description).toLowerCase().includes(q));
+        if (q) filtered = filtered.filter(p => searchText(p).includes(q));
         // NDAA quick-filter
         if (ndaaFilter === 'ndaa')     filtered = filtered.filter(p => p.ndaa_compliant === true);
         else if (ndaaFilter === 'non-ndaa') filtered = filtered.filter(p => p.ndaa_compliant === false);
@@ -1487,6 +1494,17 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             const notices = [value.amount == null ? value.note : '', ForgeBuilderValues.weightNote(p)].filter(Boolean);
             specsHtml += '<p class="modal-spec">' + notices.map(esc).join('<br>') + '</p>';
         }
+        if (p.catalog_identifiers) {
+            const {part_number, model, reference, sku, listing, gtin, board} = p.catalog_identifiers;
+            const link = (url, label) => /^https:\/\//.test(url || '')
+                ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' + esc(label) + '</a>' : '';
+            const codes = [part_number && link(reference, 'Part number ' + part_number),
+                model && link(reference, 'Model ' + model),
+                sku && link(listing, 'GetFPV SKU ' + sku), gtin && 'GTIN ' + esc(gtin),
+                board && link(board, 'Board reference')].filter(Boolean);
+            specsHtml += '<p class="modal-spec" data-identifiers><span style="overflow-wrap:anywhere">' +
+                codes.join(' · ') + '</span></p>';
+        }
         if (p.catalog_hardware) {
             const h = p.catalog_hardware;
             const links = [[h.registry,'Imported target'], [h.official,'ExpressLRS registry'], [h.reference,'Hardware reference']]
@@ -1499,7 +1517,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         }
         if (p.catalog_review) {
             const review = p.catalog_review;
-            for (const [key, label] of [['weight_g','Mass'], ['price_usd','Offer']]) {
+            const massLabel = p.catalog_sample_mass ? 'Mass from published measurements' : 'Mass';
+            for (const [key, label] of [['weight_g',massLabel], ['price_usd','Offer']]) {
                 const field = review[key];
                 if (!field) continue;
                 const date = esc(field.reviewed_on || review.reviewed_on);

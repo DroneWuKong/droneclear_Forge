@@ -8,7 +8,7 @@ function input(pid, extra={}) {
   const r = parts[pid];
   const [weight_g,nested] = r.weight_g.prior;
   const [price_usd,approx_price] = r.price_usd?.prior || [19,19];
-  return {pid, name:r.name, link:r.listing, ...r.hardware?.expected, weight_g, schema_data:{weight_g:nested},
+  return {pid, name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{weight_g:nested},
     price_usd, approx_price, ndaa_compliant:true, ...extra};
 }
 function staged(...items) {
@@ -153,4 +153,60 @@ test('component masses and assembly citations follow the documented hardware sco
   assert.match(bundle.catalog_references[0],/walksnail-avatar-vrx\.html/);
   assert.equal(imu.weight_g,null);
   assert.equal(imu.catalog_review.weight_g.status,'limit');
+});
+
+test('product codes preserve leading zeroes and are specific to the listing', () => {
+  const {validGtin,identifyProduct}=require('../tools/catalog_identifiers.cjs');
+  const ids=Object.keys(parts).filter(i=>parts[i].identifiers);
+  assert.ok(ids.length>=600);
+  const rows=staged(...ids.map(i=>input(i)));
+  const index=new Map(rows.map(p=>[p.pid,p]));
+  for (const id of ids) {
+    const p=index.get(id), codes=p.catalog_identifiers;
+    assert.ok(codes,id);
+    assert.equal(codes.expected,undefined);
+    if (codes.gtin) assert.ok(validGtin(codes.gtin),id);
+    for (const variant of p.variant_ids || []) assert.equal(index.get(variant).catalog_identifiers,undefined);
+  }
+  const camera=index.get('CAM-1145');
+  assert.equal(camera.catalog_identifiers.gtin,'032733835710');
+  assert.equal(camera.catalog_identifiers.sku,'11176');
+  assert.equal(camera.weight_g,4.8);
+  assert.equal(index.get('CAM-1144').weight_g,4.3);
+  assert.equal(index.get('ANT-1234').catalog_identifiers.gtin,undefined);
+  assert.equal(index.get('GPS-1030').catalog_identifiers.part_number,'1141');
+  assert.equal(index.get('GPS-1031').catalog_identifiers.part_number,'1142');
+  assert.equal(index.get('GPS-1031').weight_g,null);
+  assert.equal(index.get('GPS-1070').weight_g,8);
+  assert.equal(index.get('GPS-1053').weight_g,17.5);
+  assert.equal(index.get('CAM-1128').description,undefined);
+  assert.equal(index.get('CAM-1132').weight_g,null);
+  const card=parts['CAM-1145'].identifiers;
+  for (const bad of ['32733835710','032733835711','000000000000',32733835710]) {
+    assert.equal(validGtin(bad),false);
+    assert.throws(()=>identifyProduct(input('CAM-1145'),{...card,gtin:bad}),/Invalid catalog/);
+  }
+  for (const listing of ['https://www.getfpv.com/other.html','https://example.org/dummy-camera-8503.html']) {
+    assert.throws(()=>identifyProduct(input('CAM-1145'),{...card,listing}),/Invalid catalog/);
+  }
+});
+
+test('a different gyro, vendor, part number or GTIN prevents reuse of a reviewed mass', () => {
+  for (const [id,change] of [['FC-1377',{imu:'BMI270'}],['CAM-1145',{gtin:'032733835727'}],
+      ['CAM-1145',{sku:'11177'}],['FC-1186',{manufacturer:'Another manufacturer'}],
+      ['BAT-1305',{mpn:'INR21700-M50T'}],['BAT-1305',{cell_count:2}]]) {
+    const [p]=staged(input(id,change));
+    assert.equal(p.catalog_identifiers,undefined);
+    assert.equal(p.weight_g,null);
+    assert.equal(p.catalog_review?.weight_g,undefined);
+    assert.ok(p.catalog_conflicts.weight_g);
+  }
+  const [flywoo,unconfirmed,sample,limit]=staged(...['FC-1377','FC-1066','BAT-1313','BAT-1301'].map(i=>input(i)));
+  assert.equal(flywoo.weight_g,4.9);
+  assert.equal(flywoo.catalog_identifiers.sku,undefined);
+  assert.equal(unconfirmed.weight_g,null);
+  assert.equal(sample.catalog_sample_mass,true);
+  assert.equal(sample.weight_g,65.2);
+  assert.equal(limit.weight_g,null);
+  assert.equal(limit.catalog_sample_mass,undefined);
 });

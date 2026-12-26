@@ -53,6 +53,7 @@ function applyReview(p) {
   if (evidence.weight_g || evidence.price_usd) p.catalog_review = evidence;
 }
 
+const {identifyProduct} = require('./catalog_identifiers.cjs');
 const identify = require('./catalog_hardware.cjs');
 const configurations = require('./catalog_configurations.cjs');
 const reconciliation = require('./catalog_reconciliation.json');
@@ -92,10 +93,12 @@ function reconcile(p, additions) {
           status !== 'supported' || !source || !Number.isFinite(value) || value <= 0)) {
       throw Error('Invalid catalog decision for ' + p.pid + ' ' + field);
     }
+    if (field === 'weight_g' && entry.identifiers && !identifyProduct(p, entry.identifiers)) continue;
     if (field === 'weight_g' && entry.hardware && !identify(p, entry.hardware)) continue;
     const review = (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on});
     review[field] = {prior, source, note, status, reviewed_on:reconciliation.reviewed_on};
     if (field === 'weight_g') {
+      if (decision.sample) p.catalog_sample_mass = true;
       if (decision.revision) p.hardware_revision = decision.revision;
       if (entry.references) {
         if (!entry.references.every(url => /^https:\/\/[^/]+\/[^\s?#]+$/.test(url)))

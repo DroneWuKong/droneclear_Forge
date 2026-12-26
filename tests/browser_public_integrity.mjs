@@ -170,6 +170,17 @@ try {
   assert.match(await text('#detail-content'),/5\.5 g/);
   console.log('PASS radio hardware and pinned registry references');
   await page.keyboard.press('Escape');
+  await page.fill('#global-search-input','032733835710');
+  await page.locator('.browse-item-name').filter({hasText:'V4 Nano'}).first().click();
+  const codes = page.locator('#detail-content [data-identifiers]');
+  assert.match(await codes.innerText(),/GetFPV SKU 11176.*GTIN 032733835710/);
+  assert.equal(await codes.locator('a[href*="dummy-camera-8503"]').count(),1);
+  await page.keyboard.press('Escape');
+  await page.fill('#global-search-input','HX4-06315');
+  await page.locator('.browse-item-name').filter({hasText:'HerePro'}).first().click();
+  assert.match(await codes.innerText(),/Part number HX4-06315/);
+  await page.keyboard.press('Escape');
+  console.log('PASS manufacturer code and barcode lookup on Forge');
   await page.fill('#global-search-input','MTR-1048');
   await page.locator('.browse-item-name').filter({hasText:'ECO II'}).first().click();
   const choice = page.locator('.variant-options a').filter({hasText:'1300KV'});

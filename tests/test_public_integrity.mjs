@@ -116,7 +116,7 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
   for(const [pid,r] of Object.entries(parts)) {
     const [weight_g,nested]=r.weight_g?.prior || [];
     const [price_usd,approx_price]=r.price_usd?.prior || [];
-    const item={pid,name:r.name,link:r.listing,...r.hardware?.expected,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
+    const item={pid,name:r.name,link:r.listing,...r.hardware?.expected,...r.identifiers?.expected,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
     const part=structuredClone(item);
     apply(part);
     for (const field of Object.keys(counts)) {
@@ -186,7 +186,7 @@ test('source decisions distinguish net, configured, and maximum weights',()=>{
     ['VTX-1014',8.2,/excluding lens mount/],
     ['VTX-1050',32,/Pro air unit/],
     ['BAT-1300',68,/maximum of 70 g/],
-    ['BAT-1313',null,/maximum of 67 g/],
+    ['BAT-1313',65.2,/tested 40PL.*maximum of 67 g/],
     ['MTR-1048',null,/depending on winding/],
     ['PRP-1085',0.83,/1\.66 g per pair/],
     ['SENS-0021',245,/Camera only/],
