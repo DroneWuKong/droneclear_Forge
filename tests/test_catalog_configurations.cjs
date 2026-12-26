@@ -8,7 +8,10 @@ function input(pid, extra={}) {
   const r = parts[pid];
   const [weight_g,nested] = r.weight_g.prior;
   const [price_usd,approx_price] = r.price_usd?.prior || [19,19];
-  return {pid, name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{weight_g:nested},
+  const scope=r.scope;
+  return {pid, ...(scope?.tag && {manufacturer:scope.manufacturer,tags:[scope.tag],
+    category:scope.category,form_factor:scope.form_factor}),
+    ...(scope?.kind==='included' && {category:'receivers'}), name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{weight_g:nested},
     price_usd, approx_price, ndaa_compliant:true, ...extra};
 }
 function staged(...items) {
@@ -376,4 +379,52 @@ test('catalog differentiates single props, hand, material, fitted hubs and anten
     assert.equal(part.antenna_type,'omni');
   }
   assert.equal(staged(input('PRP-1423',{blade_count:3}))[0].weight_g,null);
+});
+
+test('software retains prior readings without assigning a host mass to the license', () => {
+  const [mesh,cloud]=staged(input('MESH-1018'),input('CC-1021',{
+    description:'Runs on Raspberry Pi Zero W (42g complete with board, antenna, and power) through RPi 5.'
+  }));
+  for (const part of [mesh,cloud]) {
+    const review=part.catalog_review.weight_g;
+    assert.equal(review.scope,'software');
+    assert.deepEqual(review.prior,parts[part.pid].weight_g.prior);
+    assert.ok(review.source.startsWith('https://'));
+    assert.equal(values.weight(part),null);
+    assert.equal(part.schema_data.weight_g,null);
+    assert.equal(part.catalog_conflicts?.weight_g,undefined);
+    assert.match(values.weightNote(part),/host hardware/);
+  }
+  assert.doesNotMatch(cloud.description,/42g/);
+  for (const changed of [{manufacturer:'Other'},{tags:[]},{form_factor:'module'},{category:'flight_controllers'}]) {
+    const [part]=staged(input('CC-1021',changed));
+    assert.deepEqual(part.catalog_conflicts.weight_g,[42,39]);
+    assert.equal(part.catalog_review?.weight_g,undefined);
+  }
+});
+
+test('only an installed host with the reviewed identity covers a built-in receiver', () => {
+  const rx='RX-MAFIA-HDZERO-halo',host='FC-1028',second='FC-1029';
+  const board=(pid,extra={})=>input(pid,{category:'flight_controllers',manufacturer:'HDZero',...extra});
+  const rows=staged(input(rx),board(host),board(second),input('RX-MAFIA-HDZERO-aio15'),board('FC-1084'));
+  const profile=rows[0];
+  assert.equal(values.weight(profile),null);
+  assert.equal(profile.catalog_conflicts?.weight_g,undefined);
+  assert.deepEqual(profile.catalog_review.weight_g.hosts,[host,second]);
+  const get=(...ids)=>values.rows(ids.map(id=>({pid:id})),rows);
+  for (const id of [host,second]) {
+    const build=get(rx,id);
+    assert.equal(values.totals(build).weight,5.6);
+    assert.equal(values.totals(build).unknownWeights,0);
+    assert.match(values.csv(build),new RegExp('Included in '+id));
+  }
+  assert.equal(values.totals(get(rx,rx,host)).unknownWeights,1);
+  assert.equal(values.totals(get(rx,'FC-1084')).unknownWeights,1);
+  assert.equal(values.totals(get(rx)).unknownWeights,1);
+  assert.equal(values.totals(get('RX-MAFIA-HDZERO-aio15','FC-1084')).weight,7.2);
+  const [profile2]=staged(input(rx),board(host,{name:'New revision'}),board(second,{link:'https://example.org/'}));
+  assert.deepEqual(profile2.catalog_review.weight_g.hosts,[]);
+  const [stale]=staged(input(rx,{firmware:'another'}));
+  assert.ok(stale.catalog_conflicts.weight_g);
+  assert.equal(stale.catalog_review,undefined);
 });

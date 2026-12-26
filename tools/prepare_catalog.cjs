@@ -61,6 +61,7 @@ const reconciliation = require('./catalog_reconciliation.json');
 // One decision per field. Refuse stale observations independently, so a new
 // offer cannot invalidate an unrelated weight correction (or vice versa).
 const stalePhrases = new Map([
+  ['CC-1021', ' (42g complete with board, antenna, and power)'],
   ['COMP-0011', ' at approximately 8g'],
   ['COMP-0007', ' Approximately 25g module weight.'],
   ['SENS-0001', ' 447g,'],
@@ -86,6 +87,26 @@ const stalePhrases = new Map([
   ['MTR-1271', ' - 1600KV'],
 ]);
 
+// A firmware profile can describe circuitry already on the board. A license
+// describes no hardware at all. Neither case establishes a gram measurement.
+function matchesScope(p, entry) {
+  const scope = entry.scope;
+  if (!scope) return true;
+  const w = entry.weight_g;
+  if (!w?.source || w.value !== null || !Array.isArray(entry.references) || !entry.references.length)
+    throw Error('Incomplete assembly evidence for ' + p.pid);
+  if (scope.kind === 'software' && w.status === 'software' &&
+      scope.manufacturer && scope.category && scope.tag && !entry.hardware) {
+    return p.manufacturer === scope.manufacturer && p.category === scope.category &&
+      (p.form_factor ?? null) === (scope.form_factor ?? null) && Array.isArray(p.tags) && p.tags.includes(scope.tag);
+  }
+  if (scope.kind === 'included' && w.status === 'firmware' &&
+      entry.hardware?.kind === 'integrated' && entry.hardware.officialLine) {
+    return p.category === 'receivers';
+  }
+  throw Error('Invalid catalog weight scope for ' + p.pid);
+}
+
 function reconcile(p, additions) {
   const entry = reconciliation.parts[p.pid];
   if (!entry || !p.catalog_conflicts || entry.name !== p.name ||
@@ -100,6 +121,7 @@ function reconcile(p, additions) {
           status !== 'supported' || !source || !Number.isFinite(value) || value <= 0)) {
       throw Error('Invalid catalog decision for ' + p.pid + ' ' + field);
     }
+    if (field === 'weight_g' && !matchesScope(p, entry)) continue;
     if (field === 'weight_g' && entry.identifiers && !identifyProduct(p, entry.identifiers)) continue;
     if (field === 'weight_g' && entry.hardware && !identify(p, entry.hardware)) continue;
     const review = (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on});
@@ -117,6 +139,13 @@ function reconcile(p, additions) {
     // Only remove the disputed phrase, and only while this exact review applies.
     if (field === 'weight_g' && stalePhrases.has(p.pid) && typeof p.description === 'string') {
       p.description = p.description.replace(stalePhrases.get(p.pid), '');
+    }
+    if (field === 'weight_g' && entry.scope) {
+      // Keep both observations on the published review. No separate item exists
+      // to weigh, and a missing host still makes the build total incomplete.
+      review[field].scope = entry.scope.kind;
+      delete p.catalog_conflicts[field];
+      continue;
     }
     if (value === null) continue;
     p[field] = value;
@@ -248,6 +277,19 @@ function prepare(db) {
         items.push(child);
       }
     }
+  }
+  // Only associate host IDs that are still the exact reviewed board listing.
+  // Missing or replaced hosts must keep the incomplete build warning.
+  for (const [pid, entry] of Object.entries(reconciliation.parts)) {
+    if (!entry.scope?.hosts) continue;
+    const record = ids.get(pid)?.catalog_review?.weight_g;
+    if (record?.scope !== 'included') continue;
+    record.hosts = entry.scope.hosts.filter(host => {
+      const item = ids.get(host.pid);
+      return item && item.name === host.name && (item.link || item.url) === host.listing &&
+        item.category === 'flight_controllers' && item.manufacturer === entry.hardware.expected.manufacturer &&
+        item.catalog_review?.weight_g?.status === 'supported' && values.weight(item) != null;
+    }).map(host => host.pid);
   }
   reconcileOffers(ids);
   for (const pid of required) if (!ids.has(pid)) throw Error('Unresolved model component '+pid);

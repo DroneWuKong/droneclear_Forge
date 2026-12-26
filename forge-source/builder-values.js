@@ -39,6 +39,8 @@
   function weightNote(part) {
     const conflict = weightConflict(part);
     const evidence = part?.catalog_review?.weight_g;
+    if (!conflict && evidence?.scope === 'software') return 'Software only. Include the host hardware separately.';
+    if (!conflict && evidence?.scope === 'included') return 'Integrated radio. Use the host assembly weight.';
     if (!conflict && evidence?.status === 'supported' && weight(part) != null) {
       // Keep unit and assembly scope with the value when exporting a build.
       return evidence.note || '';
@@ -69,16 +71,47 @@
   function rows(build, parts) {
     const byPid = new Map();
     for (const part of parts) if (part.pid && !byPid.has(part.pid)) byPid.set(part.pid, part);
-    return build.map(item => {
+    const items = build.map(item => {
       const part = byPid.get(item.pid);
       const value = price(part);
       return { pid: item.pid, name: part?.name || item.name || item.pid, cat: part?._cat || item.cat || '', qty:Number.isInteger(item.qty)&&item.qty>0?item.qty:1, price: value.amount, priceNote: value.note, weight: weight(part), weightNote:weightNote(part) };
     });
+    return matchHosts(items, pid=>byPid.get(pid));
+  }
+  function matchHosts(items, getPart) {
+    const available = new Map();
+    for (const row of items) {
+      if (row.weight != null)
+        available.set(row.pid, (available.get(row.pid) || 0) + row.qty);
+    }
+    for (const row of items) {
+      const review = getPart(row.pid)?.catalog_review?.weight_g;
+      delete row.includedIn;
+      if (row.weight != null || review?.scope !== 'included' || !review.hosts?.length) continue;
+      let missing = row.qty;
+      const used = [];
+      for (const host of review.hosts) {
+        const qty = Math.min(available.get(host) || 0, missing);
+        if (!qty) continue;
+        available.set(host, available.get(host) - qty);
+        used.push(host);
+        missing -= qty;
+        if (!missing) break;
+      }
+      if (!missing) {
+        row.includedIn = used;
+        row.weightNote = 'Integrated radio. Included in ' + used.join(', ') + '.';
+      } else {
+        row.weightNote = 'Integrated radio. Check host assembly quantity for ' + review.hosts.join(' or ') + '.';
+      }
+    }
+    return items;
   }
   function totals(items) {
     return items.reduce((total, item) => {
       if (item.price == null) total.unknownPrices++; else total.price += item.price * (item.qty || 1);
-      if (item.weight == null) total.unknownWeights++; else total.weight += item.weight * (item.qty || 1);
+      if (item.weight != null) total.weight += item.weight * (item.qty || 1);
+      else if (!item.includedIn?.length) total.unknownWeights++;
       return total;
     }, { price: 0, weight: 0, unknownPrices: 0, unknownWeights: 0 });
   }
@@ -132,5 +165,5 @@
     for(const row of rows){if(seen.has(row.pid))continue;seen.add(row.pid);const slot=typeof row.cat==='string'?row.cat:'selected_parts';(relations[slot] ||= []).push(row.pid);}
     return {pid:'__current_build__',name:'My current build',relations};
   }
-  return { encodeItems, decodeItems, currentBuildModel, finiteAmount, price, weight, weightNote, normalize, rows, totals, csv, encode, decode };
+  return { encodeItems, decodeItems, currentBuildModel, finiteAmount, price, weight, weightNote, normalize, rows, matchHosts, totals, csv, encode, decode };
 });

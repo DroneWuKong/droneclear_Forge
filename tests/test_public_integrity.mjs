@@ -116,7 +116,9 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
   for(const [pid,r] of Object.entries(parts)) {
     const [weight_g,nested]=r.weight_g?.prior || [];
     const [price_usd,approx_price]=r.price_usd?.prior || [];
-    const item={pid,name:r.name,link:r.listing,...r.hardware?.expected,...r.identifiers?.expected,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
+    const category = r.scope?.category ?? (r.scope?.kind === 'included' ? 'receivers' : 'test');
+    const item={pid,name:r.name,link:r.listing,category,
+      ...(r.scope?.tag && {manufacturer:r.scope.manufacturer,form_factor:r.scope.form_factor,tags:[r.scope.tag]}),...r.hardware?.expected,...r.identifiers?.expected,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
     const part=structuredClone(item);
     apply(part);
     for (const field of Object.keys(counts)) {
@@ -141,10 +143,19 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
       }
       if (value!==null) assert.ok(source && value>0 && Number.isFinite(value),pid);
       assert.equal(status==='supported',value!==null,pid);
-      assert.deepEqual(part.catalog_review[field],{prior,source,note,status,reviewed_on},pid);
+      const scope=field==='weight_g' && r.scope;
+      const evidence={prior,source,note,status,reviewed_on};
+      if (scope) {
+        assert.equal(value,null,pid);
+        assert.ok(source && r.references?.length,pid);
+        assert.ok(['software','included'].includes(scope.kind),pid);
+        evidence.scope=scope.kind;
+        if (scope.hosts) evidence.hosts=[]; // no host rows in this fixture
+      }
+      assert.deepEqual(part.catalog_review[field],evidence,pid);
       assert.equal(part[field],value,pid);
       assert.equal(field==='weight_g'?part.schema_data.weight_g:part.approx_price,value,pid);
-      assert.deepEqual(part.catalog_conflicts?.[field],value===null?prior:undefined,pid);
+      assert.deepEqual(part.catalog_conflicts?.[field],value===null&&!scope?prior:undefined,pid);
       const total=values.totals(values.rows([{pid,qty:3}],[part]));
       assert.equal(field==='weight_g'?total.weight:total.price,3*(value??0),pid);
       assert.equal(field==='weight_g'?total.unknownWeights:total.unknownPrices,Number(value===null),pid);
