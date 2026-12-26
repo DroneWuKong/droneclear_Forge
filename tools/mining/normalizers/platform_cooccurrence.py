@@ -42,8 +42,13 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+
+if __package__:
+    from .normalizer_io import write_json_atomic
+else:  # Support direct script execution.
+    from normalizer_io import write_json_atomic
 
 
 DB_FILE  = Path("forge-source/forge_database.json")
@@ -183,7 +188,7 @@ def aggregate(db: dict) -> dict:
 
     return {
         "$schema": "https://droneclear.ai/schemas/platform-cooccurrence-v1.json",
-        "generated": datetime.utcnow().isoformat() + "Z",
+        "generated": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source_platform_count": platform_count,
         "pair_count": len(pairs),
         "component_count": len(components_summary),
@@ -193,17 +198,28 @@ def aggregate(db: dict) -> dict:
     }
 
 
-def main():
+def main() -> bool:
     db = load_db()
     output = aggregate(db)
-    OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(json.dumps(output, indent=2), encoding="utf-8")
+    if (
+        output["source_platform_count"] == 0
+        or output["pair_count"] == 0
+        or output["component_count"] == 0
+    ):
+        print(
+            "Platform normalizer: zero usable platforms/pairs/components; "
+            "preserving existing artifact"
+        )
+        return False
+
+    write_json_atomic(OUT_FILE, output)
     print(
         f"wrote {OUT_FILE}: {output['pair_count']} pairs from "
         f"{output['source_platform_count']} platforms, "
         f"{output['component_count']} components"
     )
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)

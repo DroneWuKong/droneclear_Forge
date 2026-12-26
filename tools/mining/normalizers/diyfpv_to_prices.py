@@ -27,6 +27,11 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __package__:
+    from .normalizer_io import read_jsonl, write_json_atomic
+else:  # Support direct script execution.
+    from normalizer_io import read_jsonl, write_json_atomic
+
 RAW_DIR  = Path("tools/mining/output/raw")
 DB_FILE  = Path("forge-source/forge_database.json")
 
@@ -71,14 +76,9 @@ MATCH_THRESHOLD = 0.6  # below this, don't patch
 
 def load_raw() -> list[dict]:
     records = []
-    for p in sorted(RAW_DIR.glob("diyfpv_catalog-*.jsonl")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-                if r.get("record_type") == "part":
-                    records.append(r)
-            except json.JSONDecodeError:
-                continue
+    for r in read_jsonl(sorted(RAW_DIR.glob("diyfpv_catalog-*.jsonl"))):
+        if r.get("record_type") == "part":
+            records.append(r)
     return records
 
 
@@ -151,22 +151,25 @@ def apply_patches(db: dict, raw: list[dict]) -> tuple[dict, int]:
     return db, patch_count
 
 
-def main():
+def main() -> bool:
     raw = load_raw()
     if not raw:
-        print("  DIYFPV normalizer: no raw records found — run diyfpv_catalog miner first")
-        return
+        print("  DIYFPV normalizer: no parts; preserving existing database")
+        return False
 
     db = json.loads(DB_FILE.read_text(encoding="utf-8"))
     db, patch_count = apply_patches(db, raw)
 
     if patch_count > 0:
-        DB_FILE.write_text(json.dumps(db, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_json_atomic(DB_FILE, db)
         print(f"  DIYFPV: {patch_count} components patched with price/availability data")
         print(f"  wrote {DB_FILE}")
     else:
         print(f"  DIYFPV: {len(raw)} records processed, 0 patches applied (no matches above threshold)")
+    # A valid catalog can legitimately have no matches in the curated DB.
+    # That is a successful, non-destructive no-op rather than a zero-data write.
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)

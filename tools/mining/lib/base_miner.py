@@ -27,7 +27,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse
 
 try:
     import requests
@@ -36,9 +36,17 @@ except ImportError:
 
 try:
     from curl_cffi import requests as _cffi_requests
+    try:
+        from curl_cffi.requests.exceptions import (
+            RequestException as _CffiRequestException,
+        )
+    except ImportError:  # curl-cffi 0.6.x compatibility
+        from curl_cffi.requests.errors import RequestsError as _CffiRequestException
     _CURL_AVAILABLE = True
+    _REQUEST_EXCEPTIONS = (requests.RequestException, _CffiRequestException)
 except ImportError:
     _CURL_AVAILABLE = False
+    _REQUEST_EXCEPTIONS = (requests.RequestException,)
 
 try:
     from urllib import robotparser
@@ -82,14 +90,24 @@ class Record:
     meta: dict = field(default_factory=dict)  # dedup keys, confidence, notes
 
 
+class RobotsFetchError(RuntimeError):
+    """Raised when a robots policy cannot be loaded definitively."""
+
+
 # -------------------- base class --------------------
 
 class BaseMiner(ABC):
+    _SENSITIVE_QUERY_KEYS = frozenset(
+        {"api_key", "apikey", "access_token", "token", "key"}
+    )
+
     def __init__(self, config: MinerConfig):
         self.config = config
         self.log = logging.getLogger(f"miner.{config.source_name}")
         self._last_request_time: float = 0.0
-        self._robots: Optional[robotparser.RobotFileParser] = None
+        self._robots_by_origin: dict[
+            str, Optional[robotparser.RobotFileParser]
+        ] = {}
         self.config.cache_dir.mkdir(parents=True, exist_ok=True)
         self.config.raw_dir.mkdir(parents=True, exist_ok=True)
 
@@ -119,59 +137,77 @@ class BaseMiner(ABC):
 
     def _fetch_robots_txt(self, robots_url: str) -> str | None:
         """
-        Fetch robots.txt via curl_cffi (browser TLS) when available, falling
-        back to urllib. Plain urllib gets 403 from Cloudflare-protected sites,
-        which robotparser misreads as 'disallow all'.
+        Fetch robots.txt with explicit status handling. A missing file (404)
+        permits crawling; every other indeterminate response fails closed.
         """
-        if _CURL_AVAILABLE:
-            for attempt in range(3):
-                try:
+        robots_attempts = 3
+        for attempt in range(robots_attempts):
+            try:
+                if _CURL_AVAILABLE:
                     r = _cffi_requests.get(
                         robots_url, timeout=10, impersonate="chrome120",
                         headers={"User-Agent": self.config.user_agent},
+                        allow_redirects=False,
                     )
-                    if r.status_code == 200:
-                        return r.text
-                    if r.status_code == 404:
-                        return ""  # no robots.txt → allow all
-                    if r.status_code >= 500:
-                        import time; time.sleep(2 * (attempt + 1))
-                        continue
-                    break
-                except Exception:
-                    import time; time.sleep(2 * (attempt + 1))
-            # curl_cffi available but couldn't get a definitive answer.
-            # Falling through to urllib will also fail (same Cloudflare wall),
-            # so default to allow-all rather than disallow-all.
-            self.log.warning(f"robots.txt fetch via curl_cffi failed for {robots_url}; assuming allow")
-            return ""
-        return None  # fall through to standard robotparser.read()
+                else:
+                    r = requests.get(
+                        robots_url,
+                        timeout=10,
+                        headers={"User-Agent": self.config.user_agent},
+                        allow_redirects=False,
+                    )
+                if r.status_code == 200:
+                    return r.text
+                if r.status_code == 404:
+                    return ""  # no robots.txt → allow all
+                if r.status_code == 429 or r.status_code >= 500:
+                    if attempt + 1 < robots_attempts:
+                        time.sleep(2 * (attempt + 1))
+                    continue
+                break
+            except _REQUEST_EXCEPTIONS:
+                if attempt + 1 < robots_attempts:
+                    time.sleep(2 * (attempt + 1))
+        raise RobotsFetchError(f"robots.txt fetch failed for {robots_url}")
 
     def _check_robots(self, url: str) -> bool:
         if not self.config.respect_robots:
             return True
-        if self._robots is None:
-            self._robots = robotparser.RobotFileParser()
-            parsed = urlparse(self.config.base_url)
-            robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
+        parsed = urlparse(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        if origin not in self._robots_by_origin:
+            robots = robotparser.RobotFileParser()
+            robots_url = f"{origin}/robots.txt"
             try:
                 content = self._fetch_robots_txt(robots_url)
                 if content is not None:
-                    self._robots.set_url(robots_url)
-                    self._robots.parse(content.splitlines())
-                    self._robots._read = True  # parse() skips this flag; can_fetch() requires it
+                    robots.set_url(robots_url)
+                    robots.parse(content.splitlines())
+                    robots._read = True  # parse() skips this flag; can_fetch() requires it
                 else:
-                    self._robots.set_url(robots_url)
-                    self._robots.read()
+                    robots.set_url(robots_url)
+                    robots.read()
+                self._robots_by_origin[origin] = robots
                 self.log.info(f"robots.txt loaded from {robots_url}")
             except Exception as e:
-                self.log.warning(f"robots.txt fetch failed ({e}); assuming allow")
-                return True
-        allowed = self._robots.can_fetch(self.config.user_agent, url)
+                self._robots_by_origin[origin] = None
+                detail = f"robots.txt fetch failed for {origin} ({e}); blocking"
+                if self.config.robots_block_behavior == "abort":
+                    raise PermissionError(detail) from e
+                self.log.warning(detail)
+                return False
+        robots = self._robots_by_origin[origin]
+        if robots is None:
+            return False
+        allowed = robots.can_fetch(self.config.user_agent, url)
         if not allowed:
             if self.config.robots_block_behavior == "abort":
-                raise PermissionError(f"robots.txt disallows {url}")
-            self.log.warning(f"robots.txt disallows {url} — skipping")
+                raise PermissionError(
+                    f"robots.txt disallows {self._safe_url(url)}"
+                )
+            self.log.warning(
+                f"robots.txt disallows {self._safe_url(url)} — skipping"
+            )
         return allowed
 
     def _rate_limit(self):
@@ -185,6 +221,21 @@ class BaseMiner(ABC):
     def _cache_path(self, url: str) -> Path:
         h = hashlib.sha1(url.encode("utf-8")).hexdigest()
         return self.config.cache_dir / f"{self.config.source_name}-{h}.html"
+
+    @classmethod
+    def _safe_url(cls, url: str) -> str:
+        """Redact credentials from a URL before it reaches logs."""
+        parsed = urlparse(url)
+        if not parsed.query:
+            return url
+        redacted = [
+            (
+                key,
+                "REDACTED" if key.lower() in cls._SENSITIVE_QUERY_KEYS else value,
+            )
+            for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+        ]
+        return parsed._replace(query=urlencode(redacted)).geturl()
 
     def fetch(self, url: str, force: bool = False) -> Optional[str]:
         """Fetch URL with cache + rate limit + robots check. Returns body or None."""
@@ -204,37 +255,93 @@ class BaseMiner(ABC):
             "Sec-Fetch-Mode": "navigate",
             "Sec-Fetch-Site": "none",
         }
+        current_url = url
+        redirect_count = 0
+        max_redirects = 5
         for attempt in range(self.config.max_retries):
             try:
-                self._rate_limit()
-                # curl_cffi impersonates Chrome's TLS fingerprint (JA3/JA4), which is
-                # what Cloudflare uses to detect Python requests. Falls back to plain
-                # requests if curl_cffi is not installed.
-                if _CURL_AVAILABLE:
-                    r = _cffi_requests.get(
-                        url, headers=headers,
-                        timeout=self.config.timeout_sec,
-                        impersonate="chrome120",
-                    )
-                else:
-                    r = requests.get(url, headers=headers, timeout=self.config.timeout_sec)
+                while True:
+                    self._rate_limit()
+                    # Redirects are handled here so every destination gets its
+                    # own robots-policy decision before any content request.
+                    if _CURL_AVAILABLE:
+                        r = _cffi_requests.get(
+                            current_url,
+                            headers=headers,
+                            timeout=self.config.timeout_sec,
+                            impersonate="chrome120",
+                            allow_redirects=False,
+                        )
+                    else:
+                        r = requests.get(
+                            current_url,
+                            headers=headers,
+                            timeout=self.config.timeout_sec,
+                            allow_redirects=False,
+                        )
+                    if r.status_code not in (301, 302, 303, 307, 308):
+                        break
+                    location = r.headers.get("Location")
+                    if not location:
+                        self.log.warning(
+                            f"HTTP {r.status_code} on "
+                            f"{self._safe_url(current_url)} without Location"
+                        )
+                        return None
+                    redirect_count += 1
+                    if redirect_count > max_redirects:
+                        self.log.warning(
+                            f"too many redirects from {self._safe_url(url)}"
+                        )
+                        return None
+                    next_url = urljoin(current_url, location)
+                    next_parsed = urlparse(next_url)
+                    if next_parsed.scheme not in {"http", "https"} or not next_parsed.netloc:
+                        self.log.warning(
+                            f"unsafe redirect blocked from {self._safe_url(current_url)}"
+                        )
+                        return None
+                    if not self._check_robots(next_url):
+                        return None
+                    current_url = next_url
                 if r.status_code == 200:
                     cache.write_text(r.text, encoding="utf-8")
                     return r.text
                 if r.status_code in (401, 403, 404):
                     # Not transient — don't retry.
-                    self.log.warning(f"HTTP {r.status_code} on {url}; skipping")
+                    self.log.warning(
+                        f"HTTP {r.status_code} on "
+                        f"{self._safe_url(current_url)}; skipping"
+                    )
                     return None
                 if r.status_code >= 500:
                     # Transient. Backoff.
+                    if attempt + 1 >= self.config.max_retries:
+                        self.log.warning(
+                            f"HTTP {r.status_code} on "
+                            f"{self._safe_url(current_url)}; retries exhausted"
+                        )
+                        break
                     wait = (attempt + 1) * 5
-                    self.log.warning(f"HTTP {r.status_code} on {url}; retry in {wait}s")
+                    self.log.warning(
+                        f"HTTP {r.status_code} on {self._safe_url(current_url)}; "
+                        f"retry in {wait}s"
+                    )
                     time.sleep(wait)
                     continue
                 return None
-            except requests.RequestException as e:
+            except _REQUEST_EXCEPTIONS as e:
+                if attempt + 1 >= self.config.max_retries:
+                    self.log.warning(
+                        f"{type(e).__name__} on {self._safe_url(current_url)}; "
+                        "retries exhausted"
+                    )
+                    break
                 wait = (attempt + 1) * 5
-                self.log.warning(f"{type(e).__name__} on {url}: {e}; retry in {wait}s")
+                self.log.warning(
+                    f"{type(e).__name__} on {self._safe_url(current_url)}; "
+                    f"retry in {wait}s"
+                )
                 time.sleep(wait)
         return None
 

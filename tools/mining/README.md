@@ -59,10 +59,10 @@ If a source's operator asks us to stop, we stop. That's both policy and ethics �
 
 | Source | Type | Legal shield | Value | Status |
 |---|---|---|---|---|
-| RotorBuilds | Scrape | Fair use (aggregate) + robots.txt | Build co-occurrence, part aliases, prices | **SCAFFOLD** (filter fixed, DOM selectors TBD) |
+| RotorBuilds | Scrape | Fair use (aggregate) + robots.txt | Build co-occurrence and part aliases | ACTIVE (current DOM fixture + bounded live probe) |
 | ArduPilot Discourse | Public JSON API | Sanctioned public API | Pro integrator hardware graph | SCAFFOLD |
-| DIU Blue UAS | Scrape or static HTML | US Gov public domain | Authoritative NDAA cleared list | SCAFFOLD |
-| SAM.gov | Public JSON API | US Gov public domain + sanctioned API | Live federal drone RFPs | SCAFFOLD (needs `SAM_GOV_API_KEY`) |
+| DIU/DCMA Blue UAS | Sanctioned export/API or explicit permission required | US Gov public domain; direct ServiceNow portal currently disallows robots | Authoritative NDAA cleared list | BLOCKED (preserve LKG) |
+| SAM.gov | Public JSON API | US Gov public domain + sanctioned API | Live federal drone RFPs | BLOCKED (Forge `SAM_GOV_API_KEY` missing) |
 
 ## Usage
 
@@ -81,13 +81,34 @@ python tools/mining/run_all.py --miner rotorbuilds --max 25 --dry
 ```
 
 `--dry` skips the normalizer step so you can inspect raw output before aggregating.
+It still enforces the collector health gate: discovery/index records and
+diagnostic metadata do not count as publishable results. The command exits
+nonzero after reporting every selected miner that raised or produced zero
+publishable records.
 
 ### Run everything
 
 ```bash
-export SAM_GOV_API_KEY=...  # only if running sam_gov
+export SAM_GOV_API_KEY=...  # required because the full run includes sam_gov
 python tools/mining/run_all.py --max 100
 ```
+
+Non-dry runs invoke only the normalizers fed by the selected miner. Required
+input that is empty, malformed, or normalizes to an unexpected empty snapshot
+fails the command without replacing the existing artifact. Successful output
+is replaced atomically. A valid enrichment input with no catalog matches is a
+successful no-op and leaves the existing artifact byte-for-byte unchanged.
+When an artifact combines sources, a single-source refresh retains the other
+source's provenanced slice (RotorBuilds aliases and ArduPilot co-occurrence)
+instead of silently erasing it. Capped catalog runs also retain prior canonical
+parts that were not observed in the current slice. Blue UAS snapshots retain a
+validated prior cleared/framework slice when only the other slice is observed;
+without one, publication fails closed.
+
+Pilot Institute is intentionally not exposed through `run_all.py`: its
+dedicated `mine_pilotinstitute.py` command owns both collection and the tracked
+`data/dfr` projection. Workflows and health checks route Pilot runs there so a
+successful command always reaches its publication boundary exactly once.
 
 ### Force a re-fetch (bypass cache)
 
@@ -106,7 +127,7 @@ FORGE_MINE_RESPECT_ROBOTS=0 python tools/mining/run_all.py --miner rotorbuilds
 
 ## Tomorrow's work (see BACKLOG.md FEAT-006)
 
-1. **DOM inspection for RotorBuilds.** Save 3-5 representative build pages to `output/.cache/`, inspect by hand, fill in real selectors in `rotorbuilds.py` `parse()`. Emit structured `parts` arrays.
+1. **Maintain RotorBuilds fixtures.** Refresh representative build fixtures when the bounded health probe detects a parser regression; retain both current and legacy selectors.
 2. **First small real run.** `--miner rotorbuilds --max 50` with the real parser. Verify output by eye before scaling up.
 3. **Normalizer wire-up.** Confirm `aggregate_cooccurrence.py` produces a meaningful `forge_co_occurrence.json`.
 4. **Wingman integration.** Update `wingman.html` to fetch `forge_co_occurrence.json` and use it in the build-validity check as a "this combo is common (N builds)" signal — complements the "vendor alive" and "has PIE flag" checks already in place.
@@ -116,8 +137,8 @@ FORGE_MINE_RESPECT_ROBOTS=0 python tools/mining/run_all.py --miner rotorbuilds
 
 | Risk | Mitigation |
 |---|---|
-| Rate limit too aggressive → IP banned | `min_request_interval_sec` is conservative (4s for RotorBuilds); start with `--max 25` |
+| Rate limit too aggressive → IP banned | RotorBuilds honors its current 10-second crawl delay; start with `--max 5` |
 | DOM changes silently break parsers | Snapshot the cache; diff before each run; fail loud on zero-records |
 | Scraped data stale within weeks | Treat as a quarterly refresh, not real-time |
-| Normalization errors pollute forge_database.json | Normalizers write to SEPARATE `forge_co_occurrence.json` etc., never overwrite `forge_database.json` |
+| Normalization errors pollute generated data | Strict JSONL reads and atomic JSON replacement preserve the last-known-good artifact; the orchestrator exits nonzero |
 | Someone commits raw scrape output | `.gitignore` blocks `output/raw/` and `output/.cache/` |

@@ -39,13 +39,16 @@ verbatim photos, no verbatim user writeups, no comments. The output is a
 statistical graph over parts + a normalization table. See tools/mining/README.md
 for the full policy.
 
-RotorBuilds robots.txt (verified 2026-04): User-agent: * / Allow: / with
-ai-train=no signal. Scraping for aggregate stats is permitted; training AI
-on verbatim content is not. This miner emits only derived data, not verbatim.
+RotorBuilds robots.txt (verified 2026-12): User-agent: * / Allow: / with a
+10-second crawl delay and an ai-train=no signal. Scraping for aggregate stats
+is permitted; training AI on verbatim content is not. This miner emits only
+derived data, not verbatim.
 
-DOM structure (verified from live page 2026-04-16):
-  Index pages (/builds, /explore): single-quoted hrefs like href='/build/36877'
+DOM structure (verified from live page 2026-12-26):
+  Index pages (/?page=N): hrefs like href="/build/36877/"
   Build pages (/build/N):
+    Current: .plist-sec category groups containing .plist-row / .plist-nm.
+    Legacy (retained for cached pages):
     <tr>
       <td class='tag' data-tag='fc'><h4>Flight Controller</h4></td>
       <td class='name'>
@@ -63,6 +66,9 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import urlparse
+
+from bs4 import BeautifulSoup
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -89,6 +95,43 @@ TAG_TO_CATEGORY = {
     "3d":        "3d_print",
     "hardware":  "hardware",
 }
+
+CATEGORY_LABEL_TO_CATEGORY = {
+    "frame": "frame",
+    "frames": "frame",
+    "flight controller": "flight_controller",
+    "flight controllers": "flight_controller",
+    "esc": "esc",
+    "escs": "esc",
+    "motor": "motor",
+    "motors": "motor",
+    "propeller": "propeller",
+    "propellers": "propeller",
+    "fpv camera": "camera",
+    "fpv cameras": "camera",
+    "fpv transmitter": "vtx",
+    "fpv transmitters": "vtx",
+    "antenna": "antenna",
+    "antennas": "antenna",
+    "receiver": "receiver",
+    "receivers": "receiver",
+    "radio": "radio",
+    "radios": "radio",
+    "battery": "battery",
+    "batteries": "battery",
+    "power distribution": "power_distribution",
+    "gps": "gps",
+    "stack": "stack",
+    "stacks": "stack",
+    "3d print": "3d_print",
+    "3d prints": "3d_print",
+    "hardware": "hardware",
+    "misc part": "misc",
+    "misc parts": "misc",
+}
+
+MAX_INDEX_PAGES = 10
+BUILDS_PER_INDEX_PAGE = 20
 
 SPAM_MARKERS = {
     "test build", "asdf", "untitled", "new build",
@@ -118,8 +161,8 @@ class RotorBuildsMiner(BaseMiner):
         return MinerConfig(
             source_name="rotorbuilds",
             base_url="https://rotorbuilds.com",
-            # Be polite — 3s between requests.
-            min_request_interval_sec=3.0,
+            # RotorBuilds robots.txt currently declares Crawl-delay: 10.
+            min_request_interval_sec=10.0,
             user_agent="ForgeMinerBot/0.1 (+https://uas-forge.com; research@droneclear.ai)",
             respect_robots=True,
             robots_block_behavior="skip",
@@ -127,16 +170,35 @@ class RotorBuildsMiner(BaseMiner):
 
     def targets(self) -> Iterable[str]:
         """
-        Pass 1: /builds page (latest builds, high volume).
-        Pass 2: /explore (featured/curated builds, higher signal).
-        Pass 3: build pages discovered during index parse this run.
+        Pass 1: canonical root pagination (latest and featured builds).
+        Pass 2: build pages discovered during index parse this run.
+
+        The terminal-record limit is translated into a bounded number of index
+        pages. This keeps a five-record health probe to one index request while
+        allowing production runs to inspect up to MAX_INDEX_PAGES.
         """
-        for page in range(1, 11):
-            yield f"{self.config.base_url}/builds?page={page}"
-        for page in range(1, 11):
-            yield f"{self.config.base_url}/explore?page={page}"
+        max_records = getattr(self, "_max_records_hint", None)
+        page_count = self._index_page_count(max_records)
+        for page in range(1, page_count + 1):
+            yield f"{self.config.base_url}/?page={page}"
         for url in getattr(self, "_discovered_build_urls", []):
             yield url
+
+    @staticmethod
+    def _index_page_count(max_records: int | None) -> int:
+        if max_records is None:
+            return MAX_INDEX_PAGES
+        requested_pages = (max_records + BUILDS_PER_INDEX_PAGE - 1) // BUILDS_PER_INDEX_PAGE
+        return min(MAX_INDEX_PAGES, max(1, requested_pages))
+
+    def run(self, max_records: int | None = None) -> list[Record]:
+        self._max_records_hint = max_records
+        self._discovered_build_urls: list[str] = []
+        self._discovered_build_url_set: set[str] = set()
+        try:
+            return super().run(max_records=max_records)
+        finally:
+            self._max_records_hint = None
 
     # ── Regex patterns ───────────────────────────────────────────────────────
 
@@ -158,18 +220,27 @@ class RotorBuildsMiner(BaseMiner):
     _STRIP_TAGS       = re.compile(r"<[^>]+>")
 
     def parse(self, url: str, body: str) -> Iterable[Record]:
-        if "/builds" in url or "/explore" in url:
-            yield from self._parse_index(url, body)
-        elif "/build/" in url:
+        if "/build/" in url:
             yield from self._parse_build(url, body)
+        elif urlparse(url).path in {"", "/", "/builds", "/explore"}:
+            yield from self._parse_index(url, body)
 
     def _parse_index(self, url: str, body: str) -> Iterable[Record]:
         """Emit build_index records for each build URL discovered."""
-        discovered: set[str] = set()
+        discovered: list[str] = []
+        discovered_set: set[str] = set()
+        known = getattr(self, "_discovered_build_url_set", set())
+        discovery_limit = getattr(self, "_max_records_hint", None)
         for m in self._BUILD_URL_RE.finditer(body):
+            if (
+                discovery_limit is not None
+                and len(known) + len(discovered) >= discovery_limit
+            ):
+                break
             full = self.config.base_url + m.group(1)
-            if full not in discovered:
-                discovered.add(full)
+            if full not in discovered_set and full not in known:
+                discovered.append(full)
+                discovered_set.add(full)
                 yield Record(
                     source="rotorbuilds",
                     fetched_at="",
@@ -180,7 +251,10 @@ class RotorBuildsMiner(BaseMiner):
                 )
         if not hasattr(self, "_discovered_build_urls"):
             self._discovered_build_urls = []
+        if not hasattr(self, "_discovered_build_url_set"):
+            self._discovered_build_url_set = set()
         self._discovered_build_urls.extend(discovered)
+        self._discovered_build_url_set.update(discovered)
 
     def _parse_build(self, url: str, body: str) -> Iterable[Record]:
         """
@@ -220,9 +294,13 @@ class RotorBuildsMiner(BaseMiner):
 
     def _extract_parts(self, body: str) -> list[dict]:
         """
-        Walk <tr> rows whose first <td> has class='tag' and data-tag=.
-        Extracts: category (mapped to Forge slug), name, vendor.
+        Parse the current .plist groups first, with the legacy table layout as
+        a fallback for cached fixtures and older pages.
         """
+        current_parts = self._extract_current_parts(body)
+        if current_parts:
+            return current_parts
+
         parts = []
         # We need to pair each <td class='tag'> with its following <td class='name'>
         # and optionally the <td class='price'>. The compiled _PARTS_ROW does this.
@@ -248,6 +326,51 @@ class RotorBuildsMiner(BaseMiner):
                 "name": name,
                 "vendor": vendor,
             })
+
+        return parts
+
+    def _extract_current_parts(self, body: str) -> list[dict]:
+        soup = BeautifulSoup(body, "html.parser")
+        parts: list[dict] = []
+
+        for section in soup.select("div.plist-sec"):
+            category_node = section.select_one(".plist-sechead .plist-cat")
+            if category_node is None:
+                continue
+            label = " ".join(category_node.get_text(" ", strip=True).lower().split())
+            category = CATEGORY_LABEL_TO_CATEGORY.get(label, label.replace(" ", "_"))
+
+            for row in section.select(".plist-rows .plist-row"):
+                name_box = row.select_one(".plist-nm")
+                if name_box is None:
+                    continue
+
+                product_link = name_box.find("a", recursive=False)
+                name = ""
+                if product_link is not None:
+                    name = (product_link.get("aria-label") or "").strip()
+                    if not name:
+                        name = product_link.get_text(" ", strip=True)
+                if not name:
+                    name_node = name_box.select_one(".plist-name")
+                    if name_node is not None:
+                        name = name_node.get_text(" ", strip=True)
+                name = self._decode_html(" ".join(name.split()))
+                if not name:
+                    continue
+
+                vendor_node = name_box.select_one(".plist-store")
+                vendor = vendor_node.get_text(" ", strip=True) if vendor_node else ""
+                if not vendor:
+                    sub = name_box.select_one(".plist-sub")
+                    if sub is not None:
+                        vendor = sub.get_text(" ", strip=True).split("·", 1)[0].strip()
+
+                parts.append({
+                    "category": category,
+                    "name": name,
+                    "vendor": vendor,
+                })
 
         return parts
 

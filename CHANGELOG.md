@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-12-26 — Community miner fail-closed publication
+
+- Make the mining orchestrator return nonzero after aggregating miner exceptions,
+  zero publishable results and normalizer failures; diagnostic/discovery records
+  no longer count as successful datasets.
+- Preserve last-known-good generated artifacts on empty, malformed or unusable
+  input, and replace successful JSON output atomically. Valid zero-match
+  enrichment runs remain successful non-destructive no-ops. Capped DIY-only
+  refreshes retain unseen canonical parts and RotorBuilds aliases, while
+  Rotor-only refreshes retain the independent ArduPilot co-occurrence slice
+  without accumulating it again on later runs. Blue UAS cleared-only and
+  framework-only snapshots retain the missing validated prior slice or fail
+  closed when no non-empty prior slice exists.
+- Route mining workflow normalization through the orchestrator, run only
+  source-relevant normalizers, and gate writer jobs on focused fail-closed
+  tests before generated data can be committed. Generated-data commits no
+  longer use `[skip ci]` to bypass downstream verification. Dependent writer
+  jobs start from current `master`, and boolean dry runs cannot backfill or push.
+- Repair Pilot Institute's `source_url`/`url` normalizer contract and anchor its
+  cache, raw snapshot and DFR master paths to the repository. Zero-article and
+  zero-normalized runs now fail before replacing output; Blue UAS dispatch now
+  executes a real guarded miner instead of completing as a no-op. Both mining
+  workflows route Pilot runs through its tracked DFR publisher, including broad
+  intelligence runs. The generic orchestrator no longer exposes a raw-only
+  Pilot mode, preventing green runs with only gitignored output or duplicate
+  Pilot fetches during broad runs.
+- Repair the shared miner transport boundary: curl-cffi failures now use the
+  correct exception hierarchy, exhausted targets do not abort later sources,
+  robots policies are enforced per origin and across redirects, unknown robots
+  policy fails closed, and credential-bearing query values cannot reach logs.
+- Update RotorBuilds for its canonical pagination and current `plist-*` DOM,
+  honor the observed 10-second crawl delay, and hard-bound health runs to one
+  index request plus the requested number of build attempts. Update SAM.gov to
+  use the documented `title` search and page-index pagination while redacting
+  its required API key. Blue UAS and DIYFPV remain explicitly blocked rather
+  than bypassing source policy; their existing empty artifacts are not promoted
+  as successful fresh collections.
+
 ## 2026-10-08 — Recorder 1.3.1 terminal-sharing guidance
 
 - Show a short terminal-sharing hint beside the window/monitor controls, with accessible descriptions for both buttons.

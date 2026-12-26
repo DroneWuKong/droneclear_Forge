@@ -49,9 +49,14 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
+
+if __package__:
+    from .normalizer_io import read_jsonl, write_json_atomic
+else:  # Support direct script execution.
+    from normalizer_io import read_jsonl, write_json_atomic
 
 
 RAW_DIR  = Path("tools/mining/output/raw")
@@ -136,19 +141,14 @@ def _overlap_score(a_tokens: set[str], b_tokens: set[str]) -> float:
 def load_diyfpv() -> list[dict]:
     parts = []
     seen_names: set[str] = set()
-    for p in sorted(RAW_DIR.glob("diyfpv_catalog-*.jsonl")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if r.get("record_type") != "part":
-                continue
-            name = r["data"].get("name", "").strip()
-            if not name or name in seen_names:
-                continue
-            seen_names.add(name)
-            parts.append(r["data"])
+    for r in read_jsonl(sorted(RAW_DIR.glob("diyfpv_catalog-*.jsonl"))):
+        if r.get("record_type") != "part":
+            continue
+        name = r["data"].get("name", "").strip()
+        if not name or name in seen_names:
+            continue
+        seen_names.add(name)
+        parts.append(r["data"])
     return parts
 
 
@@ -156,20 +156,38 @@ def load_rotorbuilds_parts() -> list[tuple[str, str]]:
     """Returns list of (category, name) from all RotorBuilds build records."""
     result: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    for p in sorted(RAW_DIR.glob("rotorbuilds-*.jsonl")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if r.get("record_type") != "build":
-                continue
-            for part in r["data"].get("parts", []):
-                key = (part.get("category", ""), part.get("name", "").strip())
-                if key[1] and key not in seen:
-                    seen.add(key)
-                    result.append(key)
+    for r in read_jsonl(sorted(RAW_DIR.glob("rotorbuilds-*.jsonl"))):
+        if r.get("record_type") != "build":
+            continue
+        for part in r["data"].get("parts", []):
+            key = (part.get("category", ""), part.get("name", "").strip())
+            if key[1] and key not in seen:
+                seen.add(key)
+                result.append(key)
     return result
+
+
+def load_existing_parts() -> list[dict]:
+    """Load and validate the prior snapshot used by capped refreshes."""
+    if not OUT_FILE.exists():
+        return []
+    existing = json.loads(OUT_FILE.read_text(encoding="utf-8"))
+    parts = existing.get("parts", [])
+    if not isinstance(parts, list):
+        raise ValueError("existing canonical parts must be a list")
+    seen: set[str] = set()
+    for part in parts:
+        if not isinstance(part, dict) or not isinstance(part.get("canonical_name"), str):
+            raise ValueError("existing canonical part is missing canonical_name")
+        if part["canonical_name"] in seen:
+            raise ValueError("existing canonical parts contain duplicate names")
+        aliases = part.get("aliases") or []
+        if not isinstance(aliases, list) or not all(
+            isinstance(alias, str) for alias in aliases
+        ):
+            raise ValueError("existing canonical part aliases must be strings")
+        seen.add(part["canonical_name"])
+    return parts
 
 
 def build_index(diyfpv_parts: list[dict]) -> dict[str, list[int]]:
@@ -273,27 +291,79 @@ def build_output(
 
     return {
         "$schema": "https://droneclear.ai/schemas/parts-canonical-v1.json",
-        "generated": datetime.utcnow().isoformat() + "Z",
+        "generated": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "part_count": len(parts_out),
         "matched_count": sum(1 for p in parts_out if p["aliases"]),
         "parts": parts_out,
     }
 
 
-def main():
-    diyfpv_parts = load_diyfpv()
-    rb_parts     = load_rotorbuilds_parts()
-    token_index  = build_index(diyfpv_parts)
-    matches      = match_rotorbuilds(rb_parts, diyfpv_parts, token_index)
-    output       = build_output(diyfpv_parts, matches)
+def carry_forward_unseen(output: dict, existing_parts: list[dict]) -> dict:
+    """Retain LKG entries absent from a capped current catalog snapshot."""
+    current_names = {part["canonical_name"] for part in output["parts"]}
+    output["parts"].extend(
+        part for part in existing_parts if part["canonical_name"] not in current_names
+    )
+    output["parts"].sort(
+        key=lambda part: (
+            0 if part.get("aliases") else 1,
+            part["canonical_name"],
+        )
+    )
+    output["part_count"] = len(output["parts"])
+    output["matched_count"] = sum(
+        1 for part in output["parts"] if part.get("aliases")
+    )
+    return output
 
-    OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(json.dumps(output, indent=2), encoding="utf-8")
+
+def main() -> bool:
+    diyfpv_parts = load_diyfpv()
+    if not diyfpv_parts:
+        print("Parts normalizer: no DIYFPV parts; preserving existing artifact")
+        return False
+
+    existing_parts = load_existing_parts()
+    rotor_snapshots = sorted(RAW_DIR.glob("rotorbuilds-*.jsonl"))
+    rb_parts = load_rotorbuilds_parts()
+    token_index  = build_index(diyfpv_parts)
+    if rotor_snapshots:
+        if not rb_parts:
+            print(
+                "Parts normalizer: RotorBuilds snapshot has zero usable parts; "
+                "preserving existing artifact"
+            )
+            return False
+        matches = match_rotorbuilds(rb_parts, diyfpv_parts, token_index)
+    else:
+        matches = {}
+
+    # Both source miners are bounded by --max, so even a run containing a
+    # RotorBuilds snapshot is not proof that every prior alias was re-observed.
+    inherited = {
+        part["canonical_name"]: list(part.get("aliases") or [])
+        for part in existing_parts
+    }
+    for index, part in enumerate(diyfpv_parts):
+        aliases = set(matches.get(index, []))
+        aliases.update(inherited.get(part["name"], []))
+        if aliases:
+            matches[index] = sorted(aliases)
+    output = carry_forward_unseen(
+        build_output(diyfpv_parts, matches), existing_parts
+    )
+
+    if output["part_count"] == 0:
+        print("Parts normalizer: zero canonical parts; preserving existing artifact")
+        return False
+
+    write_json_atomic(OUT_FILE, output)
     print(
         f"wrote {OUT_FILE}: {output['part_count']} parts, "
         f"{output['matched_count']} matched to RotorBuilds aliases"
     )
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)

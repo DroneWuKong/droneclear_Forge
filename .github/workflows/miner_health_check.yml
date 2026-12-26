@@ -49,7 +49,11 @@ jobs:
           LOG="miner-health-logs/${MINER}.log"
 
           echo "== Checking miner: ${MINER} ==" | tee "$LOG"
-          python3 tools/mining/run_all.py --miner "$MINER" --max 5 --dry 2>&1 | tee -a "$LOG"
+          if [ "$MINER" = "pilotinstitute" ]; then
+            python3 tools/mining/miners/mine_pilotinstitute.py --max 5 --dry 2>&1 | tee -a "$LOG"
+          else
+            python3 tools/mining/run_all.py --miner "$MINER" --max 5 --dry 2>&1 | tee -a "$LOG"
+          fi
 
           if grep -q "FAILED:" "$LOG"; then
             echo "Miner ${MINER} reported FAILED" >&2

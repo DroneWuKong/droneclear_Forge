@@ -63,6 +63,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests beautifulsoup4 lxml
 
+      - name: Test fail-closed publication guards
+        run: >-
+          python3 -m unittest -v
+          tests/test_mining_fail_closed.py
+          tests/test_base_miner_transport.py
+          tests/test_rotorbuilds_miner.py
+          tests/test_sam_gov_miner.py
+
       - name: Run mining pipeline
         env:
           SAM_GOV_API_KEY: ${{ secrets.SAM_GOV_API_KEY }}
@@ -84,11 +92,17 @@ jobs:
           fi
 
           case "$INPUT_GROUP" in
-            rotorbuilds|ardupilot_discourse|blue_uas|sam_gov|pilotinstitute|diyfpv_catalog)
+            pilotinstitute)
+              python3 tools/mining/miners/mine_pilotinstitute.py $FLAGS
+              ;;
+            rotorbuilds|ardupilot_discourse|blue_uas|sam_gov|diyfpv_catalog)
               python3 tools/mining/run_all.py --miner "$INPUT_GROUP" $FLAGS
               ;;
             all|full|intel|defense|commercial|enrichment|firmware|troubleshooting|analytics|"")
               python3 tools/mining/run_all.py $FLAGS
+              # run_all validates Pilot Institute but its tracked DFR projection
+              # is owned by the dedicated publisher.
+              python3 tools/mining/miners/mine_pilotinstitute.py $FLAGS
               ;;
             *)
               echo "Unknown group/miner: $INPUT_GROUP"
@@ -128,7 +142,7 @@ jobs:
             echo "CHANGES=none" >> "$GITHUB_ENV"
           else
             NFILES=$(git diff --staged --name-only | wc -l)
-            git commit -m "chore(miners): intelligence pipeline update $(date -u +%Y-%m-%d) - ${NFILES} files [skip ci]"
+            git commit -m "chore(miners): intelligence pipeline update $(date -u +%Y-%m-%d) - ${NFILES} files"
 
             pushed=0
             for delay in 2 4 8 16; do
