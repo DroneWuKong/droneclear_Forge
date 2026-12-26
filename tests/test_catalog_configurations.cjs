@@ -654,3 +654,45 @@ test('CubeNode ETH module and PACER winding use exact product identifiers', () =
   assert.equal(values.weight(staged(input('MTR-1175',{stator_size:'2207'}))[0]),null);
   assert.equal(values.weight(staged(input('MTR-1175',{kv:2550}))[0]),null);
 });
+
+test('antenna length selects the EP1 lead and keeps the receiver separate', () => {
+  const [parent,short,long] = staged(input('ANT-1053'));
+  assert.deepEqual(parent.catalog_conflicts.weight_g,[18,1]);
+  assert.deepEqual(parent.variant_ids,['ANT-1053-L40','ANT-1053-L90']);
+  assert.deepEqual([parent,short,long].map(values.weight),[null,0.41,0.56]);
+  assert.deepEqual([short.length_mm,long.length_mm],[40,90]);
+  assert.deepEqual([values.price(short).amount,values.price(long).amount],[null,null]);
+  assert.match(long.catalog_review.weight_g.note,/receiver is separate/);
+  for (const extra of [{frequency_ghz:0.9},{connector:'SMA'},{sku:'16229'}])
+    assert.equal(staged(input('ANT-1053',extra)).length,1);
+});
+
+test('antenna evidence stays scoped to connector, handedness and retail barcode', () => {
+  const [single,tri,axii] = staged(input('ANT-1165'),input('ANT-1355'),input('ANT-1271'));
+  assert.deepEqual([single,tri,axii].map(values.weight),[18,18,7.8]);
+  assert.match(single.catalog_review.weight_g.note,/156 mm/);
+  assert.equal(tri.catalog_identifiers.part_number,'SPMVX5861');
+  assert.equal(axii.catalog_identifiers.gtin,'082652057700');
+  assert.match(axii.catalog_review.weight_g.note,/15\.6 g/);
+  for (const [pid,extra] of [['ANT-1165',{polarization:'LHCP'}],['ANT-1355',{part_number:'SPMVX5851'}],
+    ['ANT-1271',{connector:'MMCX'}],['ANT-1271',{gtin:'082652057701'}]]) {
+    const [different] = staged(input(pid,extra));
+    assert.equal(values.weight(different),null);
+    assert.deepEqual(different.catalog_conflicts.weight_g,parts[pid].weight_g.prior);
+  }
+});
+
+test('radio enclosures and the assembled Skynode have explicit mass boundaries', () => {
+  const [family,slim,fan,rugged] = staged(input('MESH-1016'));
+  assert.deepEqual(family.variant_ids,['MESH-1016-MSLIM','MESH-1016-MFAN','MESH-1016-RFAN']);
+  assert.deepEqual([family,slim,fan,rugged].map(values.weight),[null,97,130,270]);
+  assert.notEqual(fan.link,rugged.link);
+  assert.ok([slim,fan,rugged].every(option => values.price(option).amount===null));
+  const items = staged(...['MESH-1013','MESH-1014','MESH-1015','IS-0004','MESH-5006'].map(pid=>input(pid)));
+  assert.deepEqual(items.map(values.weight),[119,204,136,38,411]);
+  for (const radio of items.slice(0,3))
+    assert.match(radio.catalog_review.weight_g.note,new RegExp(radio.name.match(/RF-\d+/)[0]));
+  assert.match(items[3].catalog_review.weight_g.note,/14 g.*24 g/);
+  assert.match(items[4].catalog_review.weight_g.note,/excluding.*battery.*antenna/);
+  assert.equal(values.weight(staged(input('IS-0004',{name:'Auterion Skynode X'}))[0]),null);
+});

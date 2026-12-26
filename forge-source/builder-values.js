@@ -118,10 +118,14 @@
   const csvCell = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
   function csv(items) {
     const total = totals(items);
+    // Match the catalog's milligram precision without adding thousands separators.
+    const grams = total.weight.toLocaleString('en-US', {
+      useGrouping: false, minimumFractionDigits: 1, maximumFractionDigits: 3
+    });
     const cells = [
       ['PID', 'Name', 'Category', 'Price_USD', 'Weight_g', 'Price_Notes', 'Weight_Notes', 'Quantity'],
       ...items.map(item => [item.pid, item.name, item.cat, item.price, item.weight, item.priceNote, item.weightNote || (item.weight == null ? 'Weight unavailable' : ''), item.qty || 1]),
-      ['', '', total.unknownPrices || total.unknownWeights ? 'KNOWN TOTAL' : 'TOTAL', total.price.toFixed(2), total.weight.toFixed(1), total.unknownPrices ? `${total.unknownPrices} part prices excluded` : '', total.unknownWeights ? `${total.unknownWeights} part weights excluded` : '', ''],
+      ['', '', total.unknownPrices || total.unknownWeights ? 'KNOWN TOTAL' : 'TOTAL', total.price.toFixed(2), grams, total.unknownPrices ? `${total.unknownPrices} part prices excluded` : '', total.unknownWeights ? `${total.unknownWeights} part weights excluded` : '', ''],
     ];
     return cells.map(row => row.map(csvCell).join(',')).join('\r\n');
   }

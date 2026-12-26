@@ -42,3 +42,12 @@ test('actual inline drawer render and export survive all formerly crashing catal
  vm.runInContext(source,ctx);vm.runInContext('updateBuildUI();exportBuild()',ctx);
  assert.equal(elements['bom-cost'].textContent,'$208.50');assert.equal(elements['bom-cost-label'].textContent,'Known cost');assert.match(elements['bom-coverage'].textContent,/3 part prices/);assert.ok(csv.includes('"198.5"'));
 });
+
+test('CSV totals retain sub-gram precision and quantities, including partial builds',()=>{
+ const row=(weight,qty=1)=>({pid:'example',price:2,weight,qty});
+ const output=values.csv([row(0.56,2),row(null)]);
+ assert.match(output,/"KNOWN TOTAL","6.00","1\.12","","1 part weights excluded"/);
+ assert.match(values.csv([row(1000),row(0.017,3)]),/"TOTAL","8.00","1000\.051"/);
+ assert.match(values.csv([row(0.1),row(0.2)]),/"TOTAL","4.00","0\.3"/);
+ assert.match(values.csv([row(18)]),/"TOTAL","2.00","18\.0"/);
+});
