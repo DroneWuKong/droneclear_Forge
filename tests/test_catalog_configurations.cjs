@@ -429,6 +429,36 @@ test('only an installed host with the reviewed identity covers a built-in receiv
   assert.equal(stale.catalog_review,undefined);
 });
 
+test('the onboard receiver follows its measured board or selected connector option', () => {
+  const matrix='FC-1118', superx='FC-1022';
+  const beta='RX-MAFIA-BETAFPV-aio', hm='RX-MAFIA-HAPPYMOD-aio';
+  const board=(id,delta={})=>input(id,{category:'flight_controllers',...delta});
+  const records=staged(input(beta),input(hm),board(matrix),board(superx),board('FC-1073'),board('FC-1169'));
+  const get=(...ids)=>values.rows(ids.map(pid=>({pid})),records);
+  const find=pid=>records.find(x=>x.pid===pid);
+  for (const [profile,host,expected] of [[beta,matrix+'-BARE',3.6],[beta,matrix+'-WIRED',4.6],[hm,superx,3.77]]) {
+    const rows=get(profile,host);
+    assert.equal(values.totals(rows).weight,expected);
+    assert.equal(values.totals(rows).unknownWeights,0);
+    assert.match(values.csv(rows),new RegExp('Included in '+host));
+  }
+  assert.equal(values.totals(get(beta,matrix)).unknownWeights,2);
+  assert.equal(values.totals(get(hm,'FC-1169')).unknownWeights,1);
+  for (const id of [matrix,superx,'FC-1073']) {
+    assert.equal(find(id).cell_count_min,1);
+    assert.equal(find(id).cell_count_max,1);
+  }
+  assert.equal(find('FC-1073').imu,'MPU6000');
+  assert.equal(find('FC-1169').esc_firmware,'Bluejay');
+  for (const id of [superx,'FC-1073']) assert.equal(find(id).catalog_sample_mass,true);
+  for (const drift of [{imu:'new'},{gtin:'different'},{cell_count_min:2},{esc_firmware:'other'}]) {
+    const [rx,other]=staged(input(hm),board(superx,drift));
+    assert.deepEqual(rx.catalog_review.weight_g.hosts,[]);
+    assert.equal(other.weight_g,null);
+    assert.equal(other.cell_count_max,6);
+  }
+});
+
 test('included handset targets require the matched radio and leave an absent handset unweighed', () => {
   const ids = Object.keys(parts).filter(id=>parts[id].scope?.category === 'control_link_tx');
   assert.equal(ids.length,8);
@@ -471,4 +501,35 @@ test('the FrSky receiver listing covers the entire Scisky controller', () => {
     assert.equal(stale.weight_g,null);
     assert.equal(stale.mounting_pattern_mm,30.5);
   }
+});
+
+test('duplicate assembly rows keep source readings and never overwrite a revised measurement', () => {
+  const retail=(pid,alias,section,extra={})=>{
+    const source=input(pid,{description:'Matched board'});
+    const copy=input(pid,{pid:alias,link:'https://www.getfpv.com/'+section+'/'+source.link.split('/').pop(),
+      description:source.description,imu:undefined,weight_g:3,schema_data:{weight_g:3},...extra});
+    return staged(source,copy);
+  };
+  const make=delta=>retail('FC-1073','VTX-1029','fpv/video-transmitters',delta);
+  const [original,copy]=make();
+  assert.equal(copy.catalog_same_product.pid,original.pid);
+  assert.equal(copy.catalog_sample_mass,true);
+  assert.equal(copy.weight_g,4.57);
+  assert.deepEqual(copy.catalog_review.weight_g.prior,[3]);
+  assert.deepEqual(original.catalog_review.weight_g.prior,[3,4]);
+  const snapshot=structuredClone([original,copy]);
+  assert.deepEqual(staged(original,copy),snapshot);
+  for (const drift of [{name:'different'},{sku:'new'},{imu:'BMI270'},{link:'https://example.org/'},{description:'new'}]) {
+    const [main,changed]=make(drift);
+    assert.equal(main.catalog_same_product,undefined);
+    assert.equal(changed.weight_g,3);
+  }
+  const [,later]=make({weight_g:5,schema_data:{weight_g:5}});
+  assert.equal(later.weight_g,5);
+  assert.equal(later.catalog_review,undefined);
+  const [video,rx]=staged(input('VTX-1071',{description:'Hybrid'}),input('RCV-1098',{description:'Hybrid',manufacturer:'ImmersionRC'}));
+  assert.equal(video.catalog_same_product.pid,rx.pid);
+  assert.equal(rx.weight_g,10.3);
+  assert.match(values.weightNote(video),/heatsink/);
+  assert.notEqual(rx.catalog_review.weight_g.source,video.catalog_review.weight_g.source);
 });

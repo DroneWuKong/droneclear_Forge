@@ -210,7 +210,43 @@ const repeatedOffers = [
   }
 ];
 
+// The retailer also files these complete assemblies under a second category.
+// A matching name alone must never transfer a measurement to another revision.
+const assemblyAliases = [
+  {primary:'FC-1073', alias:'VTX-1029', directory:'fpv/video-transmitters', oldGrams:3},
+  {primary:'VTX-1071', alias:'RCV-1098', directory:'radios/receivers'}
+];
+
+function linkAssemblies(index) {
+  for (const {primary,alias,directory,oldGrams} of assemblyAliases) {
+    const main=index.get(primary), other=index.get(alias);
+    const review=main?.catalog_review?.weight_g;
+    const codes=main?.catalog_identifiers;
+    if (!other || !codes?.sku || review?.status !== 'supported' ||
+        !main.description || main.description !== other.description ||
+        main.name !== other.name || main.manufacturer !== other.manufacturer ||
+        main.weight_g !== reconciliation.parts[primary].weight_g.value) continue;
+    const link='https://www.getfpv.com/'+directory+'/'+codes.listing.split('/').pop();
+    const {manufacturer} = reconciliation.parts[primary].identifiers.expected;
+    if ((other.link || other.url) !== link || other.catalog_conflicts?.weight_g ||
+        (other.imu && other.imu !== main.imu) ||
+        !identifyProduct(other,{...codes,expected:{manufacturer}})) continue;
+    if (oldGrams && !other.catalog_review?.weight_g &&
+        other.weight_g === oldGrams && other.schema_data?.weight_g === oldGrams) {
+      other.weight_g = other.schema_data.weight_g = main.weight_g;
+      (other.catalog_review ??= {reviewed_on:review.reviewed_on}).weight_g =
+        {...review,prior:[oldGrams]};
+      if (main.catalog_sample_mass) other.catalog_sample_mass=true;
+      if (main.catalog_references) other.catalog_references=[...main.catalog_references];
+    }
+    if (other.weight_g !== main.weight_g || other.schema_data?.weight_g !== main.weight_g) continue;
+    main.catalog_same_product = {pid:alias};
+    other.catalog_same_product = {pid:primary};
+  }
+}
+
 function reconcileOffers(index) {
+  linkAssemblies(index);
   for (const {sku,gtin,ids,observations,price,source,note} of repeatedOffers) {
     const pair = ids.map(id=>index.get(id));
     if (!pair.every(p=>p?.catalog_identifiers?.sku === sku &&
