@@ -663,6 +663,9 @@ a.brief-source-chip:hover{color:var(--text-s);border-color:var(--border-hi)}
 
   <!-- PROCUREMENT PANEL -->
   <div class="panel" id="panel-procurement">
+    <section id="sam-notices" aria-label="SAM.gov notices" style="background:var(--surface);border-radius:10px;padding:12px;margin-bottom:14px">
+      Loading SAM.gov notices…
+    </section>
     <div id="procurement-inner">
       <div style="color:var(--text-d);font-size:12px;padding:40px;text-align:center">Loading procurement data...</div>
     </div>
@@ -1605,19 +1608,14 @@ async function loadData() {
       if (window._minerHealth) renderPipelineHealth(window._minerHealth, window._minerHealthSource || '/api/data?type=miner_health');
     }
   }).catch(()=>{});
-  fetch('/api/data?type=solicitations&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.json()).then(d=>{
-    const _d = d.summary_only ? null : (d.data||d);
-    if(_d) {
-      PROCUREMENT_DATA = _d;
-      // Re-render procurement — if _FEDERAL_AWARDS already loaded, this renders fully
-      // If not yet loaded, renderProcurement handles the loading state itself
-      renderProcurement();
-      // Also re-render if procurement tab is active and explorer has solicitations/federal_awards loaded
-      if (activeTab === 'explorer' && (_explorerDataset === 'solicitations' || _explorerDataset === 'federal_awards')) {
-        explorerLoad();
-      }
-    }
-  }).catch(()=>{});
+  fetch('/api/data?type=solicitations').then(r=>r.ok?r.json():null).then(d=>{
+    const data = d?.data ?? d;
+    if (d?.summary_only || !Array.isArray(data?.solicitations)) throw new Error('Notices unavailable');
+    PROCUREMENT_DATA = data;
+    renderSamNotices(data);
+    if (window._FEDERAL_AWARDS) renderProcurement();
+    if (activeTab === 'explorer' && _explorerDataset === 'solicitations') explorerLoad();
+  }).catch(()=>{ if (!PROCUREMENT_DATA) renderSamNotices(null); });
 
   // Co-occurrence + canonical parts data (best-effort, fire-and-forget)
   fetch("/static/forge_co_occurrence.json").then(r=>r.ok?r.json():null).then(d=>{
@@ -6178,6 +6176,48 @@ function renderSources() {
     </div>`;
   }).join('');
 }
+function samNoticeUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:' && url.hostname === 'sam.gov' && !url.username && !url.password && !url.port)
+      return url.href;
+  } catch {}
+  return '';
+}
+
+function renderSamNotices(data) {
+  const panel = document.getElementById('sam-notices');
+  if (!panel) return;
+  if (!data) {
+    panel.textContent = 'SAM.gov notices are unavailable. Reload to retry.';
+    return;
+  }
+  const rows = data.solicitations.filter(s=>s.source === 'sam')
+    .sort((a,b)=>String(b.posted_date || '').localeCompare(String(a.posted_date || '')));
+  const mode = data.meta?.source_modes?.sam_gov;
+  const now = Date.now();
+  const cards = rows.map(s=>{
+    const url = samNoticeUrl(s.url);
+    const title = esc(s.title || 'Untitled notice');
+    const isAward = /award/i.test(s.type || '') || s.award_date;
+    const due = s.deadline;
+    const closed = /^(closed|expired|cancelled|canceled|archived)$/i.test(s.status || '');
+    const upcoming = !isAward && !closed && /(?:Z|[+-]\d\d:\d\d)$/i.test(due) && Date.parse(due) > now;
+    const details = [s.type, s.agency, s.award_id, s.posted_date && 'Posted ' + String(s.posted_date).slice(0,10),
+      upcoming && 'Response due ' + due].filter(Boolean).join(' · ');
+    return `<div style="padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere">
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${title} ↗</a>` : title}
+      <div style="font:11px var(--mono);color:var(--text-s);margin-top:4px">${esc(details)}</div>
+    </div>`;
+  });
+  panel.innerHTML = `<div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+      <h3 style="font:600 13px var(--font)">SAM.gov notices (${rows.length})${mode ? ' · '+esc(mode) : ''}</h3>
+      <a href="/intel/feed/?tab=solicitations&amp;source=sam" style="color:var(--cyan);font-size:12px">Search SAM.gov notices →</a>
+    </div>
+    ${cards.length ? cards.slice(0,5).join('') : 'No SAM.gov notices in this snapshot.'}
+    ${cards.length > 5 ? `<details><summary style="cursor:pointer">Show ${cards.length-5} earlier notices</summary>${cards.slice(5).join('')}</details>` : ''}`;
+}
+
 function renderProcurement() {
   const el = document.getElementById('procurement-inner');
   if (!el) return;
@@ -6634,8 +6674,9 @@ const EXPLORER_DATASETS = {
   },
   solicitations: {
     label: 'Solicitations',
-    loader: async () => (PROCUREMENT_DATA ? PROCUREMENT_DATA.solicitations : []),
-    cols: ['source','title','agency','recipient','amount','posted_date','gray_zone_flag','blue_uas_flag'],
+    loader: async () => (PROCUREMENT_DATA?.solicitations || []).map(row =>
+      row.source === 'sam' ? {...row, url:samNoticeUrl(row.url)} : row),
+    cols: ['source','title','type','agency','award_id','posted_date','deadline','url','recipient','amount','gray_zone_flag','blue_uas_flag'],
     fmt: {
       amount: v => v ? '$'+(v/1e6).toFixed(1)+'M' : '',
       gray_zone_flag: v => v ? '✓' : '',
@@ -6790,8 +6831,8 @@ function explorerRenderTable() {
         var val = fmts[col] ? fmts[col](raw) : (Array.isArray(raw) ? raw.join(', ') : (raw != null ? String(raw) : ''));
         var titleAttr = esc(val || '');
         // Linkify urls
-        var cell = (col === 'url' && val)
-          ? `<a href="${esc(safeUrl(val))}" target="_blank" rel="noopener" style="color:var(--cyan);font-size:10px">↗</a>`
+        var cell = (col === 'url' && val && safeUrl(val) !== '#')
+          ? `<a href="${esc(safeUrl(val))}" target="_blank" rel="noopener noreferrer" aria-label="Open source" style="color:var(--cyan);font-size:10px">↗</a>`
           : esc(val);
         return `<td style="${thStyle}" title="${titleAttr}">${cell}</td>`;
       }).join('') +
@@ -7599,7 +7640,9 @@ function updateSliderLabel() {
 loadData();
 // Restore last active tab from sessionStorage
 (function(){
-  var saved = location.hash.startsWith('#flag=') ? 'flags' : sessionStorage.getItem('patterns_tab');
+  var saved = location.hash.startsWith('#flag=') ? 'flags'
+    : new URLSearchParams(location.search).get('tab') === 'procurement' ? 'procurement'
+    : sessionStorage.getItem('patterns_tab');
   if (saved && saved !== 'brief') {
     var btn = document.querySelector('.tab[data-tab="'+saved+'"]');
     var panel = document.getElementById('panel-'+saved);

@@ -710,7 +710,7 @@ window.closeDM=function(){document.getElementById('dm-overlay').classList.remove
 
 // ── PIE + PAYWALL GLOBALS ──
 let PIE_FLAGS=[], PIE_PREDS=[], PIE_BRIEF={};
-let SOL_DATA={meta:{},solicitations:[]};
+let SOL_DATA;
 let INTEL_PROGRAMS=[], INTEL_COMPANIES=[];
 
 // Paywall removed — all intel is free. These helpers unconditionally
@@ -975,15 +975,6 @@ function showCard(r){
   document.getElementById('cs-overlay').classList.add('open');
 }
 
-// Auto-open tab from URL param (?tab=dfr, ?cat=defense, etc.)
-(function(){
-  const p=new URLSearchParams(location.search);
-  const tab=p.get('tab')||p.get('cat');
-  if(tab){
-    const btn=document.querySelector(`.tab[data-tab="${tab}"]`);
-    if(btn){btn.click();}
-  }
-})();
 let ARTICLE_WINDOW={total:0,meta:null,offset:0};
 let newsScope='uas', newsGeneration=0;
 async function loadResearchArticles(offset=0){
@@ -1021,10 +1012,9 @@ Promise.all([
   fetch('/api/data?type=flags').then(r=>r.ok?r.json():[]).then(d=>Array.isArray(d)?d:(d&&Array.isArray(d.data)?d.data:[])).catch(()=>[]),
   fetch('/api/data?type=predictions').then(r=>r.ok?r.json():[]).then(d=>Array.isArray(d)?d:(d&&Array.isArray(d.data)?d.data:[])).catch(()=>[]),
   fetch('/api/data?type=pie_brief').then(r=>r.ok?r.json():{}).then(e=>e&&e.data!==undefined?e.data:e).then(d=>(d&&d.data!==undefined)?d.data:(d||{})).catch(()=>({})),
-  fetch('/api/data?type=solicitations').then(r=>r.ok?r.json():{meta:{},solicitations:[]}).then(e=>e&&e.data!==undefined?e.data:e).catch(()=>({meta:{},solicitations:[]})),
   fetch('/api/data?type=intel_programs').then(r=>r.ok?r.json():[]).then(e=>e&&e.data!==undefined?e.data:e).catch(()=>[]),
   fetch('/api/data?type=intel_companies').then(r=>r.ok?r.json():[]).then(e=>e&&e.data!==undefined?e.data:e).catch(()=>[]),
-]).then(([articles, defDB, comDB, dfrDB, forgeIntel, pieFlags, piePreds, pieBrief, solData, intelPrograms, intelCompanies])=>{
+]).then(([articles, defDB, comDB, dfrDB, forgeIntel, pieFlags, piePreds, pieBrief, intelPrograms, intelCompanies])=>{
   [[defDB,'defense'],[dfrDB,'dfr'],[comDB,'commercial']].forEach(([desk,id])=>{
     const stamp=desk.meta?.last_updated || desk.meta?.generated_at;
     const el=document.getElementById(id+'-reference-age');
@@ -1041,9 +1031,7 @@ Promise.all([
   PIE_FLAGS=pieFlags||[];
   PIE_PREDS=piePreds||[];
   PIE_BRIEF=pieBrief||{};
-  SOL_DATA=solData||{meta:{},solicitations:[]};
   const pfc=document.getElementById('pie-footer-count');if(pfc)pfc.textContent=`PIE (${(pieFlags||[]).length} flags, ${(piePreds||[]).length} predictions)`;
-  const sc=document.getElementById('sol-count');if(sc){const n=(SOL_DATA.solicitations||[]).length;sc.textContent=n>0?n:'—';}
   [['rFi',rFi],['renderFeed',renderFeed],['renderDFR',renderDFR],['renderDefense',renderDefense],['renderCommercial',renderCommercial],['renderPIESidebar',renderPIESidebar],['rP',rP],['rC',rC],['rR',rR]].forEach(([name,fn])=>{try{fn();}catch(e){console.error(name+' error:',e);}});
   if(newsLoadError){document.getElementById('last-updated').textContent=newsLoadError.message;document.getElementById('feed-list').textContent='News is unavailable. Choose a scope to retry, or open Research. Reference desks remain available.';}
 }).catch(e=>{document.getElementById('feed-list').innerHTML=`<div style="text-align:center;padding:40px;color:var(--red)">Error: ${esc(e.message)}</div>`;});
@@ -1053,6 +1041,15 @@ Promise.all([
 
 // ── Solicitations Tab ─────────────────────────────────────────────────────
 let solSrcFilter='all', solTypeFilter='all';
+fetch('/api/data?type=solicitations').then(r=>r.ok?r.json():null).then(raw=>{
+  const data = raw?.data ?? raw;
+  if (!Array.isArray(data?.solicitations)) throw new Error('Notices unavailable');
+  SOL_DATA = data;
+}).catch(()=>{ SOL_DATA = null; }).finally(()=>{
+  const count = document.getElementById('sol-count');
+  if (count) count.textContent = SOL_DATA ? SOL_DATA.solicitations.length : '—';
+  if (document.getElementById('panel-solicitations')?.classList.contains('active')) renderSolicitations();
+});
 
 const SOL_SOURCE_LABELS={
   usaspending:'USAspending',
@@ -1090,24 +1087,48 @@ function fmtSolDate(d){
   try{
     const dt=new Date(d);
     if(isNaN(dt)) return d.slice?.(0,10)||'';
-    return dt.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+    return dt.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
   }catch(e){return d.slice?.(0,10)||'';}
 }
 
+function solIsAward(s) {
+  return ['usaspending','sbir'].includes(s.source) || /award/i.test(s.type || '') || !!s.award_date;
+}
+
+function solHasOpenDeadline(s, now) {
+  if (solIsAward(s) || /^(closed|expired|cancelled|canceled|archived)$/i.test(s.status || '')) return false;
+  return /(?:Z|[+-]\d\d:\d\d)$/i.test(s.deadline) && Date.parse(s.deadline) > now;
+}
+
+function solLink(s) {
+  try {
+    const u = new URL(s.url);
+    if (u.username || u.password || !['http:', 'https:'].includes(u.protocol)) return '';
+    if (s.source === 'sam' && (u.hostname !== 'sam.gov' || u.protocol !== 'https:' || u.port)) return '';
+    return u.href;
+  } catch { return ''; }
+}
+
 function renderSolicitations(){
+  if (!SOL_DATA) {
+    document.getElementById('sol-stats').textContent=SOL_DATA===null?'Solicitations are unavailable. Reload to retry.':'Loading solicitations…';
+    document.getElementById('sol-list').textContent='';
+    return;
+  }
   const sols=(SOL_DATA.solicitations||[]);
   const meta=SOL_DATA.meta||{};
+  const now=Date.now();
   const q=(document.getElementById('sol-search')?.value||'').toLowerCase().trim();
 
   // Filter
   let filtered=sols.filter(s=>{
     if(solSrcFilter!=='all' && s.source!==solSrcFilter) return false;
-    if(solTypeFilter==='open' && !s.deadline) return false;
+    if(solTypeFilter==='open' && !solHasOpenDeadline(s,now)) return false;
     if(solTypeFilter==='gray_zone' && !s.gray_zone_flag) return false;
     if(solTypeFilter==='blue_uas' && !s.blue_uas_flag) return false;
-    if(solTypeFilter==='award' && !['award','Award Notice','SBIR/STTR Award'].includes(s.type)) return false;
+    if(solTypeFilter==='award' && !solIsAward(s)) return false;
     if(q){
-      const hay=[s.title,s.agency,s.sub_agency,s.recipient,s.naics,s.set_aside,s.source_label].join(' ').toLowerCase();
+      const hay=[s.title,s.agency,s.sub_agency,s.recipient,s.naics,s.set_aside,s.source_label,s.award_id,s.id].join(' ').toLowerCase();
       if(!hay.includes(q)) return false;
     }
     return true;
@@ -1116,13 +1137,14 @@ function renderSolicitations(){
   // Stats bar
   const gzCount=sols.filter(s=>s.gray_zone_flag).length;
   const buCount=sols.filter(s=>s.blue_uas_flag).length;
-  const openCount=sols.filter(s=>s.deadline).length;
+  const openCount=sols.filter(s=>solHasOpenDeadline(s,now)).length;
   const statsEl=document.getElementById('sol-stats');
   if(statsEl) statsEl.innerHTML=`
     <span><b style="color:var(--sol)">${filtered.length}</b> of ${sols.length} solicitations</span>
     <span><b style="color:var(--red)">${gzCount}</b> gray zone flags</span>
     <span><b style="color:var(--green)">${buCount}</b> Blue UAS hits</span>
     <span><b style="color:var(--amber)">${openCount}</b> open deadlines</span>
+    ${meta.source_modes?.sam_gov ? `<span>SAM.gov · ${esc(meta.source_modes.sam_gov)}</span>` : ''}
     <span style="margin-left:auto;color:var(--text-xd)">${meta.generated_at?'Scanned '+esc(fmtSolDate(meta.generated_at)):''}</span>
   `;
 
@@ -1174,18 +1196,23 @@ function renderSolicitations(){
     const bu=s.blue_uas_flag;
     const borderColor=gz?'var(--red)':bu?'var(--green)':solTypeColor(s.type);
     const amount=fmtAmount(s.amount);
-    const deadline=s.deadline?`<span style="color:var(--amber);font-weight:600">⏰ ${esc(fmtSolDate(s.deadline))}</span>`:'';
+    const url=solLink(s);
+    const deadline=s.deadline && !solIsAward(s)
+      ? `<span style="color:var(--amber);font-weight:600">${solHasOpenDeadline(s,now)?'Response due':'Deadline'} ${esc(s.deadline)}</span>`:'';
     const gzBadge=gz?`<span style="background:var(--red-d);color:var(--red);border:1px solid var(--red);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700">⚠ GRAY ZONE</span>`:'';
     const buBadge=bu?`<span style="background:var(--green-d);color:var(--green);border:1px solid var(--green);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700">✓ BLUE UAS</span>`:'';
     const srcBadge=`<span style="background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:10px;color:var(--text-d)">${esc(SOL_SOURCE_LABELS[s.source]||s.source)}</span>`;
     const typeBadge=s.type&&s.type!=='news_signal'?`<span style="color:${solTypeColor(s.type)};font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em">${esc(s.type)}</span>`:'';
     const naicsBadge=s.naics?`<span style="color:var(--text-xd);font-size:10px">NAICS ${esc(s.naics)}</span>`:'';
     const setAsideBadge=s.set_aside?`<span style="color:var(--purple);font-size:10px">${esc(s.set_aside)}</span>`:'';
-    return `<div class="acard" style="border-left-color:${borderColor}" data-url="${esc(safeUrl(s.url))}" onclick="window.open(this.dataset.url,'_blank')">
+    const title=esc(s.title||'Untitled');
+    return `<div class="acard" style="border-left-color:${borderColor};cursor:auto">
       <div style="display:flex;gap:6px;align-items:flex-start;margin-bottom:6px;flex-wrap:wrap">
         ${gzBadge}${buBadge}${srcBadge}${typeBadge}${naicsBadge}${setAsideBadge}
       </div>
-      <div style="font:600 12px var(--font);color:var(--text);margin-bottom:5px;line-height:1.4">${esc(s.title||'Untitled')}</div>
+      <div style="font:600 12px var(--font);color:var(--text);margin-bottom:5px;line-height:1.4">
+        ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--sol)">${title} ↗</a>` : title}
+      </div>
       <div style="font:10px var(--mono);color:var(--text-d);margin-bottom:4px">${esc([s.agency,s.sub_agency].filter(Boolean).join(' › '))}</div>
       ${s.recipient?`<div style="font:10px var(--mono);color:var(--text-s)">Recipient: ${esc(s.recipient)}</div>`:''}
       <div style="display:flex;gap:12px;align-items:center;margin-top:6px;flex-wrap:wrap">
@@ -1196,6 +1223,15 @@ function renderSolicitations(){
     </div>`;
   }).join('')+(filtered.length>LIMIT?`<div style="text-align:center;padding:16px;color:var(--text-d);font-size:11px">${filtered.length-LIMIT} more — refine search to narrow</div>`:'');
 }
+
+// Select the requested source after initializing the filter state. The data
+// callback above refreshes an already selected panel when the request settles.
+(function(){
+  const p=new URLSearchParams(location.search);
+  const tab=p.get('tab')||p.get('cat');
+  if (tab==='solicitations' && p.get('source')==='sam') solSrcFilter='sam';
+  if (tab) Array.from(document.querySelectorAll('.tab')).find(btn=>btn.dataset.tab===tab)?.click();
+})();
 
 function fmtUpdated(iso) {
   try {
