@@ -61,7 +61,13 @@ const stalePhrases = new Map([
   ['SENS-0012', ' at approximately 50g'],
   ['SENS-0013', ' at only 12g and 0.3W'],
   ['PRP-1034', ', weighing only 2.3g each'],
+  ['PRP-1227', ', and only weighs 1.7g each (3g with the included M5 adapters)'],
   ['FC-1296', ' 7.3g'],
+  // These F40 listings reuse the 1600KV description across several windings.
+  ['MTR-1253', ' - 1600KV'],
+  ['MTR-1254', ' - 1600KV'],
+  ['MTR-1265', ' - 1600KV'],
+  ['MTR-1271', ' - 1600KV'],
 ]);
 
 function reconcile(p) {

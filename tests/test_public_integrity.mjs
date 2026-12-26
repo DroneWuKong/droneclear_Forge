@@ -131,7 +131,13 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
       if (source) {
         const url=new URL(source);
         assert.equal(url.protocol,'https:');
-        assert.equal(url.username+url.password+url.search+url.hash,'');
+        assert.equal(url.username+url.password+url.hash,'',pid);
+        if (url.search) {
+          // Matek identifies products with a portfolio slug in the query string.
+          assert.equal(url.origin+url.pathname,'https://www.mateksys.com/',pid);
+          assert.match(url.search,/^\?portfolio=[a-z0-9-]+$/,pid);
+        }
+        assert.doesNotMatch(source,/%3f|%23|srsltid|utm_/i,pid);
       }
       if (value!==null) assert.ok(source && value>0 && Number.isFinite(value),pid);
       assert.equal(status==='supported',value!==null,pid);
@@ -169,11 +175,70 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
   assert.equal(parts['FRM-1001'].weight_g.value,13.11);
   assert.equal(parts['CAM-1003'].price_usd.value,49.99);
   assert.equal(parts['VTX-1049'].price_usd.value,null);
-  assert.equal(parts['BAT-1300'].weight_g.status,'limit');
+  assert.equal(parts['BAT-1301'].weight_g.status,'limit');
+});
+
+test('source decisions distinguish net, configured, and maximum weights',()=>{
+  const {parts}=JSON.parse(readFileSync(new URL('../tools/catalog_reconciliation.json',import.meta.url)));
+  for (const [pid,expected,detail] of [
+    ['PRP-1010',4.2,/clear variant/],
+    ['ANT-1015',42,/pair.*packaging/],
+    ['VTX-1014',8.2,/excluding lens mount/],
+    ['VTX-1050',32,/Pro air unit/],
+    ['BAT-1300',68,/maximum of 70 g/],
+    ['BAT-1313',null,/maximum of 67 g/],
+    ['MTR-1048',null,/depending on winding/],
+    ['PRP-1085',0.83,/1\.66 g per pair/],
+    ['SENS-0021',245,/Camera only/],
+    ['SENS-0022',460,/Camera with DLS 2/],
+  ]) {
+    const {value,note}=parts[pid].weight_g;
+    assert.equal(value,expected,pid);
+    assert.match(note,detail,pid);
+  }
+  assert.equal(parts['GPS-1048'].weight_g.source,'https://www.mateksys.com/?portfolio=m10-5883');
+});
+
+test('calculated assembly weights match the cited component masses',()=>{
+  const {parts}=JSON.parse(readFileSync(new URL('../tools/catalog_reconciliation.json',import.meta.url)));
+  let checked=0, averages=0;
+  for(const [pid,{weight_g:field}] of Object.entries(parts)){
+    if (field?.note.includes('average per propeller')) {
+      const [,grams,count]=field.note.match(/\(([\d.]+) g for (\d+) pieces\)/);
+      assert.equal(field.value,Number((Number(grams)/Number(count)).toFixed(3)),pid);
+      averages++;
+    }
+    if (!field?.note.includes(' + ') || !field.note.includes(' g)')) continue;
+    const terms=field.note.match(/\(([\d. ×+]+) g\)/);
+    if (!terms) continue;
+    const mass=terms[1].split(' + ').reduce((sum,term)=>
+      sum+term.split(' × ').reduce((product,v)=>product*Number(v),1),0);
+    assert.ok(field.value>0 && Math.abs(mass-field.value)<1e-8,pid);
+    checked++;
+  }
+  assert.ok(checked>=81);
+  assert.ok(averages>=18);
 });
 
 test('reviewed descriptions drop obsolete mass claims and preserve revised copy',()=>{
   const {parts}=JSON.parse(readFileSync(new URL('../tools/catalog_reconciliation.json',import.meta.url)));
+  for (const pid of ['MTR-1253','MTR-1254','MTR-1265','MTR-1271']) {
+    const r=parts[pid];
+    const motor={pid,name:r.name,link:r.listing,description:'The TMotor F40 PRO II - 1600KV Brushless Motor.',
+      weight_g:r.weight_g.prior[0],schema_data:{weight_g:r.weight_g.prior[1]}};
+    const newer={...structuredClone(motor),description:'Revised motor description.'};
+    catalog.prepare({components:{motors:[motor]}});
+    catalog.prepare({components:{motors:[newer]}});
+    assert.equal(motor.description,'The TMotor F40 PRO II Brushless Motor.');
+    assert.equal(newer.description,'Revised motor description.');
+  }
+  const updated=parts['PRP-1227'];
+  const prop={pid:'PRP-1227',name:updated.name,link:updated.listing,
+    description:'Hurricane, and only weighs 1.7g each (3g with the included M5 adapters).',
+    weight_g:updated.weight_g.prior[0],schema_data:{weight_g:updated.weight_g.prior[1]}};
+  catalog.prepare({components:{propellers:[prop]}});
+  assert.equal(prop.description,'Hurricane.');
+  assert.equal(prop.weight_g,1.8);
   const pid='PRP-1034', r=parts[pid];
   for(const [description,expected] of [['Propellers, weighing only 2.3g each.', 'Propellers.'],
       ['Revised product description.', 'Revised product description.']]) {
