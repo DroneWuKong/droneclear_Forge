@@ -104,5 +104,5 @@ test('reviewed evidence is conditional on identity and the exact conflicting pai
       if(r.price_usd) offers++;
     }
   }
-  assert.deepEqual([weights,offers],[75,5]);
+  assert.deepEqual([weights,offers],[76,6]);
 });
