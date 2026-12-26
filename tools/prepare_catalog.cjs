@@ -61,6 +61,7 @@ const reconciliation = require('./catalog_reconciliation.json');
 // One decision per field. Refuse stale observations independently, so a new
 // offer cannot invalidate an unrelated weight correction (or vice versa).
 const stalePhrases = new Map([
+  ['COMP-0011', ' at approximately 8g'],
   ['COMP-0007', ' Approximately 25g module weight.'],
   ['SENS-0001', ' 447g,'],
   ['SENS-0004', ' at 1.55 kg'],

@@ -201,7 +201,7 @@ test('a different gyro, vendor, part number or GTIN prevents reuse of a reviewed
     assert.equal(p.catalog_review?.weight_g,undefined);
     assert.ok(p.catalog_conflicts.weight_g);
   }
-  const [flywoo,unconfirmed,sample,limit]=staged(...['FC-1377','FC-1066','BAT-1313','BAT-1301'].map(i=>input(i)));
+  const [flywoo,unconfirmed,sample,limit]=staged(...['FC-1377','FC-1066','BAT-1313','TCAM-0023'].map(i=>input(i)));
   assert.equal(flywoo.weight_g,4.9);
   assert.equal(flywoo.catalog_identifiers.sku,undefined);
   assert.equal(unconfirmed.weight_g,null);
@@ -311,4 +311,35 @@ test('feed corrections update nested compatibility and installed quantities', ()
   assert.equal(values.totals(rows).weight,171);
   assert.equal(values.totals(rows).unknownWeights,0);
   assert.match(values.csv(rows),/Per 4×4.5/);
+});
+
+test('measured cell, carrier, module length and controller revision determine installed mass', () => {
+  const [cell,carrier,card,family,short,long]=staged(
+    input('BAT-1301'),input('COMP-0014'),input('COMP-0011',{description:'M.2 2280 form factor at approximately 8g.'}),
+    input('AIACCEL-0002')
+  );
+  assert.equal(cell.catalog_sample_mass,true);
+  assert.equal(cell.weight_g,69.9);
+  assert.equal(carrier.weight_g,82.8);
+  assert.equal(card.weight_g,6);
+  assert.equal(card.description,'M.2 2280 form factor.');
+  assert.deepEqual([family,short,long].map(values.weight),[null,null,6]);
+  assert.match(long.catalog_review.weight_g.source,/2280.pdf$/);
+  for (const [pid,current] of [['FC-1173',35],['FC-1174',45]]) {
+    const [board]=staged(input(pid,{compatibility:{imu:null,esc_current_a:35,cell_count_min:2,
+      mounting_hole_size:'M2',_compat_soft:['mounting_hole_size','cell_count_min']}}));
+    assert.equal(board.weight_g,10);
+    for (const data of [board,board.compatibility]) {
+      assert.equal(data.imu,'MPU6500');
+      assert.equal(data.cell_count_min,3);
+      assert.equal(data.esc_current_a,current);
+      assert.equal(data.mounting_hole_size,undefined);
+    }
+    assert.deepEqual(board.compatibility._compat_soft,['cell_count_min']);
+    for (const delta of [{sku:'other'},{imu:'BMI270'},{compatibility:{imu:'BMI270'}}]) {
+      const [changed]=staged(input(pid,delta));
+      assert.equal(changed.weight_g,null);
+      assert.equal(changed.cell_count_min,2);
+    }
+  }
 });

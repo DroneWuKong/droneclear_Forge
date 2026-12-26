@@ -11,7 +11,9 @@ function validGtin(code) {
 const corrections = {
   frequency_ghz: [5.8],
   hub_type: ['standard'],
-  cell_count_min: [1],
+  cell_count_min: [1,3],
+  imu: ['MPU6500'],
+  esc_current_a: [45],
   cell_count_max: [1,8],
   mounting_pattern_mm: [null],
   mounting_hole_size: [null],

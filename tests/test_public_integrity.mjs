@@ -175,7 +175,7 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
   assert.equal(parts['FRM-1001'].weight_g.value,13.11);
   assert.equal(parts['CAM-1003'].price_usd.value,49.99);
   assert.equal(parts['VTX-1049'].price_usd.value,null);
-  assert.equal(parts['BAT-1301'].weight_g.status,'limit');
+  assert.equal(parts['TCAM-0023'].weight_g.status,'limit');
 });
 
 test('source decisions distinguish net, configured, and maximum weights',()=>{
@@ -185,6 +185,7 @@ test('source decisions distinguish net, configured, and maximum weights',()=>{
     ['ANT-1015',42,/pair.*packaging/],
     ['VTX-1014',8.2,/excluding lens mount/],
     ['VTX-1050',32,/Pro air unit/],
+    ['BAT-1301',69.9,/tested INR-21700-P50B/],
     ['BAT-1300',68,/maximum of 70 g/],
     ['BAT-1313',65.2,/tested 40PL.*maximum of 67 g/],
     ['MTR-1048',null,/depending on winding/],
