@@ -106,3 +106,107 @@ test('reviewed evidence is conditional on identity and the exact conflicting pai
   }
   assert.deepEqual([weights,offers],[76,6]);
 });
+
+test('all remaining disputes have a guarded decision and consistent totals',()=>{
+  const {parts,reviewed_on}=JSON.parse(readFileSync(new URL('../tools/catalog_reconciliation.json',import.meta.url)));
+  const apply=p=>catalog.prepare({components:{test:[p]}});
+  const counts={weight_g:0,price_usd:0};
+  assert.equal(Object.keys(parts).length,2989);
+  assert.ok(Number.isFinite(Date.parse(reviewed_on)));
+  for(const [pid,r] of Object.entries(parts)) {
+    const [weight_g,nested]=r.weight_g?.prior || [];
+    const [price_usd,approx_price]=r.price_usd?.prior || [];
+    const item={pid,name:r.name,link:r.listing,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
+    const part=structuredClone(item);
+    apply(part);
+    for (const field of Object.keys(counts)) {
+      const decision=r[field];
+      if (!decision) continue;
+      counts[field]++;
+      const {prior,value,status,source,note}=decision;
+      assert.equal(prior.length,2,pid);
+      assert.notEqual(prior[0],prior[1],pid);
+      assert.ok(prior.every(Number.isFinite),pid);
+      assert.ok(note.trim() && status.trim(),pid);
+      if (source) {
+        const url=new URL(source);
+        assert.equal(url.protocol,'https:');
+        assert.equal(url.username+url.password+url.search+url.hash,'');
+      }
+      if (value!==null) assert.ok(source && value>0 && Number.isFinite(value),pid);
+      assert.equal(status==='supported',value!==null,pid);
+      assert.deepEqual(part.catalog_review[field],{prior,source,note,status,reviewed_on},pid);
+      assert.equal(part[field],value,pid);
+      assert.equal(field==='weight_g'?part.schema_data.weight_g:part.approx_price,value,pid);
+      assert.deepEqual(part.catalog_conflicts?.[field],value===null?prior:undefined,pid);
+      const total=values.totals(values.rows([{pid,qty:3}],[part]));
+      assert.equal(field==='weight_g'?total.weight:total.price,3*(value??0),pid);
+      assert.equal(field==='weight_g'?total.unknownWeights:total.unknownPrices,Number(value===null),pid);
+      const updated=structuredClone(item);
+      updated[field]=prior[1];
+      apply(updated);
+      assert.equal(updated[field],prior[1],pid);
+      assert.equal(updated.catalog_review?.[field],undefined,pid);
+      const changed=structuredClone(item);
+      changed[field]=prior[0]+12345;
+      apply(changed);
+      assert.equal(changed.catalog_review?.[field],undefined,pid);
+      assert.equal(changed[field],null,pid);
+    }
+    const again=structuredClone(part);
+    apply(again);
+    assert.deepEqual(again,part,pid);
+  }
+  assert.deepEqual(counts,{weight_g:2987,price_usd:87});
+  for (const override of [{pid:'another'},{name:'another'},{link:'https://example.org/another'}]) {
+    const r=parts['FRM-1001'];
+    const p={pid:'FRM-1001',name:r.name,link:r.listing,weight_g:r.weight_g.prior[0],
+      schema_data:{weight_g:r.weight_g.prior[1]},...override};
+    apply(p);
+    assert.equal(p.catalog_review,undefined);
+    assert.equal(values.weight(p),null);
+  }
+  assert.equal(parts['FRM-1001'].weight_g.value,13.11);
+  assert.equal(parts['CAM-1003'].price_usd.value,49.99);
+  assert.equal(parts['VTX-1049'].price_usd.value,null);
+  assert.equal(parts['BAT-1300'].weight_g.status,'limit');
+});
+
+test('reviewed descriptions drop obsolete mass claims and preserve revised copy',()=>{
+  const {parts}=JSON.parse(readFileSync(new URL('../tools/catalog_reconciliation.json',import.meta.url)));
+  const pid='PRP-1034', r=parts[pid];
+  for(const [description,expected] of [['Propellers, weighing only 2.3g each.', 'Propellers.'],
+      ['Revised product description.', 'Revised product description.']]) {
+    const part={pid,name:r.name,link:r.listing,description,weight_g:r.weight_g.prior[0],
+      schema_data:{weight_g:r.weight_g.prior[1]}};
+    catalog.prepare({components:{propellers:[part]}});
+    assert.equal(part.description,expected);
+    assert.equal(part.weight_g,4.2);
+  }
+});
+
+test('LightWare companion records match manufacturer offers and respect newer data',()=>{
+  const mirrors=JSON.parse(readFileSync(new URL('../tools/catalog_mirrors.json',import.meta.url)));
+  const {parts}=JSON.parse(readFileSync(new URL('../tools/catalog_reconciliation.json',import.meta.url)));
+  assert.equal(Object.keys(mirrors).length,13);
+  for (const [pid,row] of Object.entries(mirrors)) {
+    const r=parts[row.primary];
+    assert.equal(row.name,r.name);
+    assert.match(r.weight_g.source,/^https:\/\/lightwarelidar\.com\/shop\/[a-z0-9-]+\/$/);
+    const p={pid,name:row.name,link:row.listing,weight_g:row.oldMass,price_usd:row.oldPrice,
+      description:'Nominal weight '+row.oldMass+'g.'};
+    const main={pid:row.primary,name:r.name,url:r.listing,weight_g:r.weight_g.prior[0],
+      schema_data:{weight_g:r.weight_g.prior[1]},price_usd:r.price_usd?.prior[0]??995,
+      approx_price:r.price_usd?.prior[1]??995};
+    const fresh={...p,weight_g:22,price_usd:85};
+    catalog.prepare({components:{catalog:[main,p]}});
+    catalog.prepare({components:{catalog:[fresh]}});
+    assert.equal(fresh.weight_g,22);
+    assert.equal(fresh.price_usd,85);
+    assert.equal(p.weight_g,main.weight_g);
+    assert.equal(p.description,'Nominal weight '+main.weight_g+'g.');
+    assert.equal(main.url,r.weight_g.source);
+    assert.equal(p.price_usd,row.price);
+    assert.equal(main.price_usd,row.price);
+  }
+});

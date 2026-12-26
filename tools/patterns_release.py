@@ -18,8 +18,12 @@ def validate_group(data):
             count != events['meta']['total_input_articles']):
         raise ValueError('Patterns article, actor and event counts disagree')
     for name in DATASETS[1:]:
-        stamp = (data[name].get('timestamp') if name == 'miner_health' else
-                 data[name].get('meta', data[name]).get('generated_at'))
+        # Follow the catalog generator's precedence. A collector run can
+        # update timestamp independently of the report generation time.
+        doc = data[name]
+        stamp = doc.get('meta', {}).get('generated_at') or doc.get('generated_at')
+        if name == 'miner_health' and not stamp:
+            stamp = doc.get('timestamp')
         if not stamp or catalog[name]['generated_at'] != stamp:
             raise ValueError(f'Catalog generation mismatch for {name}')
     mentions = {row['actor']: row['article_mention_count'] for row in actors['fingerprints']}

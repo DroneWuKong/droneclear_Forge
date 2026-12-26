@@ -63,7 +63,7 @@ function checkDownloads(expected) {
 const text = selector => page.locator(selector).first().innerText();
 try {
   await go(forge+'/browse/');
-  await page.fill('#global-search-input','FRM-1001');
+  await page.fill('#global-search-input','FC-1009');
   await page.waitForSelector('.browse-item-build');
   checkDownloads(1);
   await page.locator('.browse-item-name').first().click();
@@ -153,6 +153,12 @@ try {
   assert.match(await text('#detail-content'),/Camera without cable/);
   assert.match(await text('#detail-content'),/11\.8/);
   assert.match(await text('#detail-content'),/Source checked 2026-12-26/);
+  await page.keyboard.press('Escape');
+  await page.fill('#global-search-input','FRM-1001');
+  await page.locator('.browse-item-name').filter({hasText:'Mario 5 XH Arm'}).first().click();
+  assert.match(await text('#detail-content'),/13\.11/);
+  assert.doesNotMatch(await text('#detail-content'),/Weight conflict/);
+  assert.ok(await page.locator('#detail-content a[href*="speedybee-mario-5-xh-arm"]').count());
   console.log('PASS reviewed mass and source on Forge');
   for(const url of [forge+'/platforms/',patterns+'/patterns-home/']) {
     await page.setViewportSize({width:390,height:844});

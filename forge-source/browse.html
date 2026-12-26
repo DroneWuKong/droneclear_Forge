@@ -1487,10 +1487,16 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             const review = p.catalog_review;
             for (const [key, label] of [['weight_g','Mass'], ['price_usd','Offer']]) {
                 const field = review[key];
-                if (!field || !/^https:\/\//.test(field.source)) continue;
+                if (!field) continue;
+                const date = esc(field.reviewed_on || review.reviewed_on);
+                const hasSource = /^https:\/\//.test(field.source || '');
+                const linkText = field.status && field.status !== 'supported' ? 'Reference' : 'Source checked';
+                const citation = hasSource
+                    ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(field.source) +
+                        '">' + linkText + ' ' + date + '</a>'
+                    : 'Reviewed ' + date;
                 specsHtml += '<p class="modal-spec"><span>' + label + ' · ' + esc(field.note) +
-                    ' · <a target="_blank" rel="noopener noreferrer" href="' + esc(field.source) +
-                    '">Source checked ' + esc(review.reviewed_on) + '</a></span></p>';
+                    ' · ' + citation + '</span></p>';
             }
         }
         // Priority fields

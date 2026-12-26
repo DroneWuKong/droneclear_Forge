@@ -17,6 +17,13 @@ class ReleaseTests(unittest.TestCase):
         group['article_event_clusters']['actor_summary'] = [actor.copy()]
         group['article_event_clusters']['meta']['total_input_articles'] = 4
         self.assertEqual(validate_group(group), 4)
+        current = copy.deepcopy(group)
+        current['miner_health'] = {'generated_at': '2025-01-01', 'timestamp': '2025-01-02'}
+        self.assertEqual(validate_group(current), 4)
+        # Even a matching run timestamp cannot rescue a stale generation.
+        current['miner_health'] = {'generated_at': '2024-12-31', 'timestamp': '2025-01-01'}
+        with self.assertRaisesRegex(ValueError, 'miner_health'):
+            validate_group(current)
         for name, field in [('miner_health', 'timestamp'), ('forecast_review_queue', 'generated_at')]:
             bad = copy.deepcopy(group)
             bad[name][field] = '2024-12-31'

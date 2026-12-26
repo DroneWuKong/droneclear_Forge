@@ -53,6 +53,82 @@ function applyReview(p) {
   if (evidence.weight_g || evidence.price_usd) p.catalog_review = evidence;
 }
 
+const reconciliation = require('./catalog_reconciliation.json');
+
+// One decision per field. Refuse stale observations independently, so a new
+// offer cannot invalidate an unrelated weight correction (or vice versa).
+const stalePhrases = new Map([
+  ['SENS-0012', ' at approximately 50g'],
+  ['SENS-0013', ' at only 12g and 0.3W'],
+  ['PRP-1034', ', weighing only 2.3g each'],
+  ['FC-1296', ' 7.3g'],
+]);
+
+function reconcile(p) {
+  const entry = reconciliation.parts[p.pid];
+  if (!entry || !p.catalog_conflicts || entry.name !== p.name ||
+      entry.listing !== (p.link || p.url || null)) return;
+  for (const field of ['weight_g', 'price_usd']) {
+    const decision = entry[field];
+    if (!decision || !p.catalog_conflicts[field] ||
+        JSON.stringify(decision.prior) !== JSON.stringify(p.catalog_conflicts[field])) continue;
+    const {value, prior, source, note, status} = decision;
+    if (!note || !status || (source !== null && !/^https:\/\//.test(source)) ||
+        (value === null ? status === 'supported' :
+          status !== 'supported' || !source || !Number.isFinite(value) || value <= 0)) {
+      throw Error('Invalid catalog decision for ' + p.pid + ' ' + field);
+    }
+    const review = (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on});
+    review[field] = {prior, source, note, status, reviewed_on:reconciliation.reviewed_on};
+    // Only remove the disputed phrase, and only while this exact review applies.
+    if (field === 'weight_g' && stalePhrases.has(p.pid) && typeof p.description === 'string') {
+      p.description = p.description.replace(stalePhrases.get(p.pid), '');
+    }
+    if (value === null) continue;
+    p[field] = value;
+    if (field === 'weight_g') (p.schema_data ??= {}).weight_g = value;
+    else p.approx_price = value;
+    delete p.catalog_conflicts[field];
+  }
+  if (!Object.keys(p.catalog_conflicts).length) delete p.catalog_conflicts;
+}
+
+// These products also occur in the rangefinder directory, with older
+// single values that the flat-vs-nested conflict check cannot detect.
+const mirrors = require('./catalog_mirrors.json');
+const mirroredProducts = new Map(Object.values(mirrors).map(row=>[row.primary,row]));
+function reconcileMirror(p) {
+  const mirror = mirrors[p.pid];
+  const row = mirror || mirroredProducts.get(p.pid);
+  if (!row || row.name !== p.name) return;
+  const original = reconciliation.parts[row.primary];
+  const listing = mirror ? row.listing : original.listing;
+  if ((p.link || p.url) !== listing) return;
+  const {source,value} = original.weight_g;
+  if (mirror && !p.catalog_conflicts?.weight_g && p.weight_g === row.oldMass && value !== row.oldMass) {
+    const prior = [row.oldMass];
+    p.weight_g = value;
+    (p.schema_data ??= {}).weight_g = value;
+    (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on}).weight_g =
+      {prior,source,status:'supported',note:original.weight_g.note};
+    if (typeof p.description === 'string') {
+      p.description = p.description.replace(new RegExp('\\b'+String(row.oldMass).replace('.', '\\.')+'g\\b'),value+'g');
+    }
+  }
+  // The four main records without a price dispute shared a $995 default.
+  const oldPrice = mirror ? row.oldPrice : original.price_usd ? null : 995;
+  if (oldPrice !== null && !p.catalog_conflicts?.price_usd && p.price_usd === oldPrice &&
+      p.approx_price === oldPrice && row.price !== oldPrice) {
+    p.price_usd = p.approx_price = row.price;
+    (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on}).price_usd =
+      {prior:[oldPrice],source,status:'supported',note:'Manufacturer USD offer before tax'};
+  }
+  if (p.catalog_review?.weight_g?.source !== source) return;
+  if (p.link === listing) p.link = source;
+  if (p.url === listing) p.url = source;
+  if (Array.isArray(p.links)) p.links = p.links.map(link=>link === listing ? source : link);
+}
+
 function prepare(db) {
   const ids = new Set();
   const components = db.components;
@@ -80,6 +156,8 @@ function prepare(db) {
       ids.add(p.pid);
       values.normalize(p);
       applyReview(p);
+      reconcile(p);
+      reconcileMirror(p);
       screen(p);
       if (p.catalog_conflicts?.price_usd) prices++;
       if (p.catalog_conflicts?.weight_g) weights++;
