@@ -48,35 +48,31 @@
         return record;
     }
 
-    // ── Load static data on page load ──
-    async function _loadDB() {
-        const cb = '?v=' + Date.now();
-        const paths = ['/static/forge_database.json', '../static/forge_database.json', 'forge_database.json'];
-        let db = null;
-        for (const p of paths) {
-            try {
-                const ctrl = new AbortController();
-                const tid = setTimeout(() => ctrl.abort(), 15000);
-                const r = await fetch(p + cb, { cache: 'no-store', signal: ctrl.signal });
-                clearTimeout(tid);
-                if (r.ok) { db = await r.json(); break; }
-            } catch(e) {}
+    // The builder adds the catalog content hash. Do not append a timestamp.
+    // Only legacy data consumers should pay for a catalog download.
+    async function loadCatalog() {
+        const ctrl = new AbortController();
+        const timeout = setTimeout(() => ctrl.abort(), 15000);
+        try {
+            const response = await fetch('/static/forge_database.json', { signal: ctrl.signal });
+            if (!response.ok) throw new Error('Catalog unavailable (' + response.status + ')');
+            const db = await response.json();
+            if (!db?.components) throw new Error('Invalid catalog');
+            _db = _schema = db;
+            if (typeof schemaData !== 'undefined') Object.assign(schemaData, db.components);
+            return db;
+        } finally {
+            clearTimeout(timeout);
         }
-        if (!db) throw new Error('forge_database.json not found at any path');
-        return db;
     }
-
-    _ready = window.__forgeAdapterReady = _loadDB().then(db => {
-        _db = db;
-        _schema = db;
-        if (typeof schemaData !== 'undefined' && _db.components) {
-            Object.assign(schemaData, _db.components);
-        }
-        console.log(`[Forge] Adapter loaded: ${Object.values(_db.components).reduce((a,b)=>a+b.length,0)} parts`);
-    }).catch(e => {
-        console.error('[Forge] Adapter failed to load DB:', e);
-        // Don't reject — let fetchAllCategories try its own paths
-    });
+    function ready() {
+        if (!_ready) _ready = loadCatalog().catch(error => {
+            _ready = null;
+            throw error;
+        });
+        return _ready;
+    }
+    Object.defineProperty(window, '__forgeAdapterReady', { configurable:true, get:ready });
 
     // ── Build synthetic category list from the database keys ──
     function readComponentPatch() {
@@ -123,11 +119,12 @@
         };
     }
 
-    function getMergedComponentsByCategory() {
+    function getMergedComponentsByCategory(onlyCategory) {
         const patch = readComponentPatch();
         const categories = {};
 
         Object.keys(_db.components).forEach(cat => {
+            if (onlyCategory && cat !== onlyCategory) return;
             categories[cat] = (_db.components[cat] || []).map(part => normalizeComponentRecord({
                 pid: part.pid,
                 name: part.name,
@@ -145,6 +142,7 @@
         Object.entries(patch.items).forEach(([pid, item]) => {
             if (patch.deleted[pid]) return;
             const cat = item.category;
+            if (onlyCategory && cat !== onlyCategory) return;
             if (!categories[cat]) categories[cat] = [];
             const idx = categories[cat].findIndex(entry => entry.pid === pid);
             if (idx >= 0) categories[cat][idx] = normalizeComponentRecord(item);
@@ -253,7 +251,7 @@
 
     // ── Build synthetic component list matching DRF serializer shape ──
     function getComponents(category) {
-        const merged = getMergedComponentsByCategory();
+        const merged = getMergedComponentsByCategory(category);
         return (merged[category] || []).map(normalizeComponentRecord);
     }
 
@@ -292,7 +290,7 @@
         // Only intercept our API paths — but NOT /api/data (handled by CF Pages Functions)
         const legacy = /^\/api\/(?:categories|components|schema|drone-models|build-guides|build-sessions|industry|export\/parts|import\/parts)(?:[/?]|$)/;
         if (typeof url === 'string' && legacy.test(url)) {
-            await _ready;
+            await ready();
             return handleApiCall(url, options || {});
         }
         // Pass through /api/data and everything else

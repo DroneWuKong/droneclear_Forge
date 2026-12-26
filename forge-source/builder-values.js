@@ -16,15 +16,44 @@
   function price(part) {
     const raw = part?.approx_price;
     const amount = finiteAmount(raw);
-    return { amount, note: amount == null ? (typeof raw === 'string' && raw.trim() ? raw.trim() : 'Price unavailable') : '' };
+    const listed = finiteAmount(part?.price_usd);
+    const conflict = part?.catalog_conflicts?.price_usd ||
+      (listed != null && amount != null && amount !== listed ? [listed, amount] : null);
+    if (conflict) return {amount:null, note:'Price conflict ($' + conflict.join(' vs $') + ')'};
+    // A quote or range takes precedence over a derived lower bound.
+    if (typeof raw === 'string' && raw.trim() && amount == null) return {amount:null, note:raw.trim()};
+    const value = amount ?? listed;
+    return {amount:value, note:value == null ? 'Price unavailable' : ''};
+  }
+  function grams(raw) {
+    if (typeof raw === 'string' && !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(raw.trim())) return null;
+    return finiteAmount(raw);
+  }
+  function weightConflict(part) {
+    const a = grams(part?.weight_g), b = grams(part?.schema_data?.weight_g);
+    return part?.catalog_conflicts?.weight_g || (a != null && b != null && a !== b ? [a,b] : null);
   }
   function weight(part) {
-    for (const value of [part?.schema_data?.weight_g, part?.weight_g]) {
-      if (typeof value === 'string' && !/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(value.trim())) continue;
-      const amount = finiteAmount(value);
-      if (amount != null) return amount;
+    return weightConflict(part) ? null : grams(part?.weight_g) ?? grams(part?.schema_data?.weight_g);
+  }
+  function weightNote(part) {
+    const conflict = weightConflict(part);
+    return conflict ? 'Weight conflict (' + conflict.join(' g vs ') + ' g)' : weight(part) == null ? 'Weight unavailable' : '';
+  }
+  function normalize(part) {
+    const a = finiteAmount(part.price_usd), b = finiteAmount(part.approx_price);
+    const conflicts = {...part.catalog_conflicts};
+    if (a != null && b != null && a !== b) conflicts.price_usd = [a,b];
+    const weights = weightConflict(part);
+    if (weights) conflicts.weight_g = weights;
+    if (Object.keys(conflicts).length) part.catalog_conflicts = conflicts;
+    part.price_usd = price(part).amount;
+    if (conflicts.price_usd || part.price_usd != null) part.approx_price = part.price_usd;
+    part.weight_g = weight(part);
+    if (part.schema_data && typeof part.schema_data === 'object' && 'weight_g' in part.schema_data) {
+      part.schema_data.weight_g = part.weight_g;
     }
-    return null;
+    return part;
   }
   function rows(build, parts) {
     const byPid = new Map();
@@ -32,7 +61,7 @@
     return build.map(item => {
       const part = byPid.get(item.pid);
       const value = price(part);
-      return { pid: item.pid, name: part?.name || item.name || item.pid, cat: part?._cat || item.cat || '', qty:Number.isInteger(item.qty)&&item.qty>0?item.qty:1, price: value.amount, priceNote: value.note, weight: weight(part) };
+      return { pid: item.pid, name: part?.name || item.name || item.pid, cat: part?._cat || item.cat || '', qty:Number.isInteger(item.qty)&&item.qty>0?item.qty:1, price: value.amount, priceNote: value.note, weight: weight(part), weightNote:weightNote(part) };
     });
   }
   function totals(items) {
@@ -47,7 +76,7 @@
     const total = totals(items);
     const cells = [
       ['PID', 'Name', 'Category', 'Price_USD', 'Weight_g', 'Price_Notes', 'Weight_Notes', 'Quantity'],
-      ...items.map(item => [item.pid, item.name, item.cat, item.price, item.weight, item.priceNote, item.weight == null ? 'Weight unavailable' : '', item.qty || 1]),
+      ...items.map(item => [item.pid, item.name, item.cat, item.price, item.weight, item.priceNote, item.weightNote || (item.weight == null ? 'Weight unavailable' : ''), item.qty || 1]),
       ['', '', total.unknownPrices || total.unknownWeights ? 'KNOWN TOTAL' : 'TOTAL', total.price.toFixed(2), total.weight.toFixed(1), total.unknownPrices ? `${total.unknownPrices} part prices excluded` : '', total.unknownWeights ? `${total.unknownWeights} part weights excluded` : '', ''],
     ];
     return cells.map(row => row.map(csvCell).join(',')).join('\r\n');
@@ -92,5 +121,5 @@
     for(const row of rows){if(seen.has(row.pid))continue;seen.add(row.pid);const slot=typeof row.cat==='string'?row.cat:'selected_parts';(relations[slot] ||= []).push(row.pid);}
     return {pid:'__current_build__',name:'My current build',relations};
   }
-  return { encodeItems, decodeItems, currentBuildModel, finiteAmount, price, weight, rows, totals, csv, encode, decode };
+  return { encodeItems, decodeItems, currentBuildModel, finiteAmount, price, weight, weightNote, normalize, rows, totals, csv, encode, decode };
 });

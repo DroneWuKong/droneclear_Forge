@@ -23,6 +23,15 @@ const types = {'.html':'text/html','.js':'text/javascript','.json':'application/
         })();
       }
       const file = path.join(root,url.pathname.endsWith('/') ? url.pathname+'index.html' : url.pathname);
+      if (url.pathname === '/static/forge_database.json') {
+        // The live catalog may legitimately have no reviewed records. Exercise
+        // the positive filter with an explicit synthetic assessment.
+        const catalog = JSON.parse(fs.readFileSync(file));
+        catalog.components.flight_controllers.unshift({pid:'FIXTURE-001',name:'Reviewed fixture',
+          category:'flight_controllers',manufacturer:'Fixture',ndaa_compliant:true,
+          ndaa_evidence:{scope:'fixture',configuration:'test',source_url:'https://example.invalid/',reviewed_at:'2025-01-01'}});
+        return route.fulfill({json:catalog});
+      }
       if (fs.existsSync(file) && fs.statSync(file).isFile()) return route.fulfill({status:200,contentType:types[path.extname(file)]||'application/octet-stream',body:fs.readFileSync(file)});
       return route.fulfill({status:404,body:'Local fixture unavailable'});
     });

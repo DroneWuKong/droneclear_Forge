@@ -351,6 +351,7 @@
                         price: ForgeBuilderValues.price(part).amount,
                         priceNote: ForgeBuilderValues.price(part).note,
                         weight: ForgeBuilderValues.weight(part),
+                        weightNote: ForgeBuilderValues.weightNote(part),
                         found: !!part,
                     });
                 }
@@ -378,7 +379,7 @@
 
             // Gauges
             const costClass = totalCost < 350 ? 'green' : totalCost < 500 ? 'amber' : 'red';
-            const fp = typeof formatPrice === 'function' ? formatPrice : (v) => '$' + v.toFixed(0);
+            const fp = v => '$' + v.toFixed(2);
             document.getElementById('cost-gauges').innerHTML = `
                 <div class="gauge-card">
                     <div class="gauge-value ${costClass}">${unknownPrices===items.length?'—':fp(totalCost)}</div>
@@ -418,7 +419,7 @@
                 </div>
                 <div class="weight-bar-bg">
                     ${barSegs.map(([slot, w]) => {
-                        const pct = (w / totalWeight * 100).toFixed(1);
+                        const pct = totalWeight ? (w / totalWeight * 100).toFixed(1) : '0';
                         const color = SLOT_COLORS[slot] || '#666';
                         const label = SLOT_LABELS[slot] || slot;
                         return `<div class="weight-bar-seg" style="width:${pct}%; background:${color};" title="${ESC(label)}: ${w}g (${pct}%)"></div>`;
@@ -446,7 +447,7 @@
                     </td>
                     <td class="num">${i.qty}</td>
                     <td class="num">${i.price != null ? '' + (typeof formatPrice === 'function' ? formatPrice(i.price) : '$' + i.price.toFixed(2)) : ESC(i.priceNote)}</td>
-                    <td class="num">${i.weight != null ? i.weight + 'g' : '—'}</td>
+                    <td class="num">${i.weight != null ? i.weight + 'g' : ESC(i.weightNote)}</td>
                     <td class="num subtotal">${i.price != null ? '' + (typeof formatPrice === 'function' ? formatPrice(i.price * i.qty) : '$' + (i.price * i.qty).toFixed(2)) : '—'}</td>
                     <td class="num">${i.weight != null ? (i.weight * i.qty) + 'g' : '—'}</td>
                 </tr>

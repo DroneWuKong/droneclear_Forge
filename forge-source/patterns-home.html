@@ -253,6 +253,19 @@
       return String(status || 'unknown').replaceAll('-', ' ');
     }
 
+    window.addEventListener('DOMContentLoaded', async () => {
+      const target = document.getElementById('daily-coverage');
+      if (!target) return;
+      try {
+        const response = await fetch('/api/data?type=data_quality_score');
+        if (!response.ok) return;
+        const body = await response.json();
+        const c = (body.data ?? body).dimensions?.source_coverage?.components;
+        if (!Number.isInteger(c?.healthy_active_sources) || !(c.active_sources > 0)) return;
+        target.textContent = (c.healthy_active_sources < c.active_sources ? 'Partial collection. ' : '') +
+          c.healthy_active_sources + ' of ' + c.active_sources + ' active collectors healthy.';
+      } catch { /* Keep the explicit unverified state. */ }
+    });
     function renderCatalog(catalog) {
       const datasets = catalog.datasets;
       const requiredCurrent = datasets.filter(row => row.required && row.role === 'current');

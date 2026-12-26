@@ -68,7 +68,12 @@ export function projectDaily(input, params = new URLSearchParams(), now = Date.n
   records.sort((a, b) => b.rank - a.rank || a.id.localeCompare(b.id));
   const requested = Number(params.get('limit') || 10);
   const limit = Number.isFinite(requested) ? Math.max(1, Math.min(50, Math.trunc(requested))) : 10;
-  return {schema_version: 1, generated_at: generated, projected_at:new Date(now).toISOString(), coverage, counts, ranking_version:'daily-navigation-v1', query:{q:query,state:kindFilter,record:requestedRecord || null}, record_status:requestedRecord ? ambiguousIds.has(requestedRecord) ? 'ambiguous' : records.length === 1 ? 'found' : 'missing' : null, baseline_established: flags.some(f => f?.change_schema_version === 1 && f.comparison_baseline_established === true), total: records.length, items: records.slice(0, limit)};
+  const filtered_counts = Object.fromEntries([...STATES].map(k => [k, 0]));
+  for (const row of records) filtered_counts[row.change_kind]++;
+  const start = Number(params.get('offset'));
+  const offset = requestedRecord || !Number.isSafeInteger(start) || start < 0 ? 0 :
+    Math.min(start, Math.max(0, Math.floor((records.length - 1) / limit) * limit));
+  return {schema_version: 1, filtered_counts, offset, limit, generated_at: generated, projected_at:new Date(now).toISOString(), coverage, counts, ranking_version:'daily-navigation-v1', query:{q:query,state:kindFilter,record:requestedRecord || null}, record_status:requestedRecord ? ambiguousIds.has(requestedRecord) ? 'ambiguous' : records.length === 1 ? 'found' : 'missing' : null, baseline_established: flags.some(f => f?.change_schema_version === 1 && f.comparison_baseline_established === true), total: records.length, items: records.slice(offset, offset + limit)};
 }
 
 export function buildDailyEvidencePacket(collection, recordId, filters, exportedAt = new Date().toISOString()) {

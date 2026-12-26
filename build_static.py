@@ -2829,7 +2829,9 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
     if not offline and not sync_handbook_data(data_ref):
         raise RuntimeError('Pinned upstream synchronization failed')
 
-    # Step 0.5: SQLite integrity checks (warn-only, never blocks build)
+    # Only the temporary publication copy is normalized, before asset hashing.
+    subprocess.run(['node', 'tools/prepare_catalog.cjs', str(Path(SRC_DIR)/'forge_database.json')], check=True)
+    # Supplemental diagnostics cover additional, non-component schemas.
     _db_path = os.path.join(SRC_DIR, 'forge_database.json')
     if os.path.exists(_db_path):
         try:
@@ -3137,6 +3139,9 @@ def main():
         subprocess.run(['node', str(repo/'tools/build_research_index.cjs'),
                         '--input', str(destination), '--output', str(destination/'research_index.json'),
                         '--revision', args.data_ref if not args.offline else 'offline'], check=True)
+        if not args.offline:
+            from tools.patterns_release import write_release
+            write_release(destination, args.data_ref)
         inputs = public_artifact_hashes(SRC_DIR)
         artifacts = public_artifact_hashes(destination)
         publication_path = Path(SRC_DIR)/'publication_inputs.json'

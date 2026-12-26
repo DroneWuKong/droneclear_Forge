@@ -3,9 +3,8 @@
 
     let allPlatforms = [];
     let activeFilter = null;
-    let pieGrayzone = {};   // entity_id → flags[]
-    let pieByCatP   = {};   // category → flags[]
-    let pieByCompP  = {};   // component_id → flags[]
+    const pieGrayzone = new Map();
+    let flagStatus = 'Loading research flags…';
 
     // ── Image relevance auditor ────────────────────────────────────────────
     // We frequently get scraped images that are unrelated to the platform
@@ -166,7 +165,7 @@
                         _source: 'handbook',
                         compliance: {
                             blue_uas: (m.compliance && m.compliance.blue_uas) || m.blue_uas || false,
-                            ndaa_compliant: (m.compliance && m.compliance.ndaa_compliant) || m.ndaa_compliant || false,
+                            ndaa_compliant: m.compliance?.ndaa_compliant ?? m.ndaa_compliant ?? null,
                             note: (m.compliance && m.compliance.note) || '',
                         },
                         specs: {
@@ -201,6 +200,8 @@
                 })
                 .map(p => ({
                     ...p,
+                    // External platform records lack reviewed compliance evidence.
+                    compliance: {blue_uas:p.compliance?.blue_uas === true, ndaa_compliant:null},
                     category: normalizeCategory(p.category),
                     _raw_category: p.category,
                     _source: 'industry',
@@ -208,24 +209,6 @@
 
             allPlatforms = [...normalizedModels, ...industryDeduped];
 
-            // Load PIE flags for gray zone badging (best-effort)
-            try {
-                const pieRes = await fetch('pie_flags.json');
-                const pieFlags = await pieRes.json();
-                const GZ_CATS = new Set(['grayzone','grayzone_xref']);
-                for (const f of pieFlags) {
-                    // Gray zone index by entity_id
-                    if (GZ_CATS.has(f.flag_type) && f.entity_id) {
-                        if (!pieGrayzone[f.entity_id]) pieGrayzone[f.entity_id] = [];
-                        pieGrayzone[f.entity_id].push(f);
-                    }
-                    // Component index
-                    if (f.component_id) {
-                        if (!pieByCompP[f.component_id]) pieByCompP[f.component_id] = [];
-                        pieByCompP[f.component_id].push(f);
-                    }
-                }
-            } catch(e) { /* PIE unavailable — continue */ }
             renderStats();
             buildFilters();
 
@@ -265,6 +248,7 @@
             applyFilters();
             setupSearch();
             setupModal();
+            void loadPlatformFlags();
         } catch (e) {
             console.error('[Platforms]', e);
             document.getElementById('plat-grid').innerHTML =
@@ -278,7 +262,10 @@
         const ndaaEl = document.getElementById('plat-ndaa-count');
         if (countEl) countEl.textContent = allPlatforms.length;
         if (blueEl) blueEl.textContent = allPlatforms.filter(p => p.compliance?.blue_uas).length;
-        if (ndaaEl) ndaaEl.textContent = allPlatforms.filter(p => p.compliance?.ndaa_compliant).length;
+        const reviewed = allPlatforms.filter(p => typeof p.compliance?.ndaa_compliant === 'boolean');
+        if (ndaaEl) ndaaEl.textContent = reviewed.length
+            ? reviewed.length + ' NDAA assessments · ' + (allPlatforms.length - reviewed.length) + ' unverified'
+            : 'NDAA unverified for all platforms';
     }
 
     function buildFilters() {
@@ -302,7 +289,7 @@
         // Category chips
         activeCats.forEach(cat => {
             const info = CAT_DISPLAY[cat];
-            if (info) bar.appendChild(mkChip(info.label, cat));
+            if (info && cat !== 'blue_uas') bar.appendChild(mkChip(info.label, cat));
         });
     }
 
@@ -427,35 +414,62 @@
 
     // ── PIE gray zone helpers ──────────────────────────────────────────────
     function pieSlug(t) {
-        return (t || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+        return String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    }
+
+    async function loadPlatformFlags() {
+        try {
+            const response = await fetch('/api/data?type=flags', {signal:AbortSignal.timeout(10000)});
+            if (!response.ok) throw Error('Unavailable');
+            const body = await response.json();
+            const data = body.data ?? body;
+            const flags = Array.isArray(data) ? data : data?.flags;
+            if (!Array.isArray(flags) || !flags.length || flags.some(f => !f || typeof f !== 'object' ||
+                (f.detail != null && typeof f.detail !== 'string'))) throw Error('Invalid flags');
+            const stamps = new Set(flags.map(f => f.last_verified_at));
+            const stamp = data?.meta?.generated_at || data?.generated_at ||
+                (stamps.size === 1 ? flags[0].last_verified_at : null);
+            const age = stamp ? Date.now() - Date.parse(stamp) : NaN;
+            if (!Number.isFinite(age) || age < -300000 || age > 72 * 3600000) throw Error('Unverified flag coverage');
+            for (const flag of flags) {
+                if (!['grayzone','grayzone_xref'].includes(flag.flag_type)) continue;
+                const key = pieSlug(flag.platform_id || flag.entity_id);
+                if (!key) continue;
+                if (!pieGrayzone.has(key)) pieGrayzone.set(key, []);
+                pieGrayzone.get(key).push(flag);
+            }
+            flagStatus = '';
+        } catch {
+            pieGrayzone.clear();
+            flagStatus = 'Research flags unavailable. Coverage could not be checked.';
+        }
+        document.getElementById('platform-flag-status').textContent = flagStatus;
+        applyFilters();
+        const open = document.querySelector('[data-flag-platform]');
+        const selected = open && allPlatforms.find(p => p.id === open.dataset.flagPlatform);
+        if (selected) open.innerHTML = renderPieBanner(getPlatformGzFlags(selected));
     }
 
     function getPlatformGzFlags(platform) {
-        const mfrSlug = pieSlug(platform.manufacturer || '');
-        const nameSlug = pieSlug(platform.platform_name || '');
-        const combined = mfrSlug + '-' + nameSlug;
-        for (const [eid, flist] of Object.entries(pieGrayzone)) {
-            const eidClean = eid.replace(/[^a-z0-9-]/g, '-');
-            // Match entity_id against manufacturer or platform name slug
-            if (combined.includes(eidClean) || eidClean.includes(mfrSlug.split('-')[0]) ||
-                mfrSlug.includes(eidClean.split('-')[0])) {
-                return flist;
-            }
-        }
-        return [];
+        // Match complete identities only. Empty strings, prefixes and substrings
+        // would incorrectly attach one manufacturer's flags to other platforms.
+        const keys = [platform.id, platform.manufacturer, platform.platform_name,
+            [platform.manufacturer,platform.platform_name].filter(Boolean).join(' ')]
+            .map(pieSlug).filter(Boolean);
+        return [...new Set(keys.flatMap(key => pieGrayzone.get(key) || []))];
     }
 
     function renderPieBanner(flags) {
-        if (!flags.length) return '';
+        if (!flags.length) return '<p class="plat-spec-label">' + esc(flagStatus || 'No matching research flags in this snapshot.') + '</p>';
         const sev_ord = {critical:0, high:1, warning:2, info:3};
-        const sorted = [...flags].sort((a,b) => (sev_ord[a.severity]||3)-(sev_ord[b.severity]||3));
+        const sorted = [...flags].sort((a,b) => (sev_ord[a.severity]??3)-(sev_ord[b.severity]??3));
         const worst = sorted[0].severity;
         const COLOR = {critical:'#ef4444', high:'#f97316', warning:'#f59e0b', info:'#60a5fa'};
         const col = COLOR[worst] || '#f59e0b';
         const items = sorted.slice(0,3).map(f =>
             `<div style="margin-top:6px;padding:6px 8px;background:rgba(239,68,68,.06);border-left:3px solid ${col};border-radius:4px;">
-                <div style="font:700 10px var(--mono,monospace);color:${col}">⚡ ${f.title||''}</div>
-                ${f.detail ? `<div style="font-size:10px;color:#a8a090;margin-top:2px;line-height:1.4">${(f.detail||'').slice(0,140)}${f.detail.length>140?'…':''}</div>` : ''}
+                <div style="font:700 10px var(--mono,monospace);color:${col}">⚡ ${esc(f.title||'')}</div>
+                ${f.detail ? `<div style="font-size:10px;color:#a8a090;margin-top:2px;line-height:1.4">${esc(f.detail.slice(0,140))}${f.detail.length>140?'…':''}</div>` : ''}
             </div>`
         ).join('');
         return `<div style="margin-top:14px;padding:10px 12px;background:rgba(239,68,68,.05);border:1px solid ${col}44;border-radius:8px;">
@@ -508,10 +522,11 @@
                 </div>
                 <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
                     ${c.blue_uas ? '<span class="plat-badge blue-uas"><i class="ph ph-shield-check"></i> Blue UAS</span>' : ''}
-                    ${c.ndaa_compliant ? '<span class="plat-badge ndaa"><i class="ph ph-check-circle"></i> NDAA</span>' : ''}
+                    ${c.ndaa_compliant == null ? '<span class="plat-badge">NDAA unverified</span>' :
+                    '<span class="plat-badge">NDAA recorded ' + String(c.ndaa_compliant) + '</span>'}
                     <span class="plat-card-cat" style="margin:0;">${esc(p.category.replace(/_/g, ' '))}</span>
                 </div>
-                ${renderPieBanner(getPlatformGzFlags(p))}
+                <div data-flag-platform="${esc(p.id)}">${renderPieBanner(getPlatformGzFlags(p))}</div>
                 ${c.note ? `<div style="margin-top:8px; font-size:12px; color:var(--text-muted); font-style:italic;">${esc(c.note)}</div>` : ''}
                 <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
                 ${p.id ? `<a href="/dossier/?platform=${encodeURIComponent(p.id)}" style="display:inline-flex;align-items:center;gap:6px;padding:8px 16px;border-radius:6px;background:rgba(220,38,38,.1);border:1px solid rgba(220,38,38,.3);color:#ef4444;font-family:var(--font-family);font-size:12px;font-weight:600;text-decoration:none;letter-spacing:.03em">Open platform dossier →</a>` : ''}

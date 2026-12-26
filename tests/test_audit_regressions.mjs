@@ -73,6 +73,8 @@ test('future timestamps are withheld on reads and writes', async () => {
   assert.equal((await data.fetch(write,env)).status,400); assert.equal(writes,0);
 });
 test('fresh asset recovers from stale or malformed KV; all-stale still withholds', async () => {
+  // Independent feeds retain KV fallback. The coordinated release group is tested separately.
+  const request = () => new Request('https://local.invalid/api/data?type=ttp_counter_gap');
   for (const raw of ['not-json','{"generated_at":"2000-01-01"}']) {
     const response = await data.fetch(request(),{ PIE_OUTPUTS:{get:async()=>raw}, ASSETS:{fetch:async()=>new Response(fresh())} });
     assert.equal(response.status,200); assert.match(response.headers.get('X-Data-Fallback'),/^kv:/);

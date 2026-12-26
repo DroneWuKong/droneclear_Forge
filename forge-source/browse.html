@@ -81,7 +81,12 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 .browse-item-name { display:block; width:100%; border:0; padding:0; background:none; text-align:inherit; cursor:pointer; font-family:inherit; font-size:13px; font-weight:600; color:var(--text-bright); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .browse-item-mfr { font-size:11px; color:var(--text-dim); }
 .browse-item-pid { font-family:var(--mono); font-size:10px; color:var(--text-dim); }
-.browse-item-price { font-family:var(--mono); font-size:13px; font-weight:600; color:var(--accent); white-space:nowrap; }
+.browse-item-price { font-family:var(--mono); font-size:13px; font-weight:600; color:var(--accent); overflow-wrap:anywhere; }
+@media(max-width:640px) {
+  .browse-list.search-results .browse-item { display:grid; grid-template-columns:48px minmax(0,1fr); }
+  .search-results .browse-item-img { grid-row:1 / span 3; }
+  .search-results .browse-item-build { grid-column:2; justify-self:start; min-height:40px; display:flex; align-items:center; }
+}
 .browse-item-name::after { content:""; position:absolute; inset:0; border-radius:8px; }
 .browse-item-name:focus-visible::after { outline:2px solid var(--accent); outline-offset:3px; }
 .browse-item-add { position:relative; z-index:1; background:none; border:1px solid var(--border); border-radius:50%; width:32px; height:32px; color:var(--accent); cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0; transition:background 0.15s; }
@@ -545,6 +550,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         }
     }
 
+    let indexState = 'loading';
     async function init() {
         try {
             const catRes = await fetch('/api/categories/');
@@ -559,21 +565,16 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
                 showCategories();
             }
 
-            // Background preload all categories for global search
-            // Fire-and-forget: load all slugs silently after initial render
-            setTimeout(async () => {
-                for (const c of allCategories) {
-                    if (!allComponents[c.slug]) {
-                        try { await loadCategory(c.slug); } catch(e) {}
-                    }
-                }
-                // Update placeholder with real count
-                const input = document.getElementById('global-search-input');
-                if (input) {
-                    const total = Object.values(allComponents).reduce((s, a) => s + a.length, 0);
-                    input.placeholder = `Search ${total.toLocaleString()}+ parts across all categories...`;
-                }
-            }, 800);
+            // Only report an empty result after all categories have been indexed.
+            const results = await Promise.allSettled(allCategories.map(c => loadCategory(c.slug)));
+            indexState = results.every(r => r.status === 'fulfilled') ? 'ready' : 'partial';
+            const input = document.getElementById('global-search-input');
+            const total = Object.values(allComponents).reduce((s, a) => s + a.length, 0);
+            input.placeholder = 'Search ' + total.toLocaleString() + ' parts';
+            if (input.value.trim() && document.getElementById('global-search-bar').style.display !== 'none') {
+                clearTimeout(globalSearchTimeout);
+                runGlobalSearch(input.value);
+            }
         } catch(e) {
             content.innerHTML = '<div class="browse-empty">Could not load data.</div>';
         }
@@ -582,8 +583,9 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
     async function loadCategory(slug) {
         if (allComponents[slug]) return allComponents[slug];
         const res = await fetch('/api/components/?category=' + slug);
+        if (!res.ok) throw new Error('Category unavailable');
         const data = await res.json();
-        const parts = data.map(p => ({ ...p, ...(p.schema_data || {}), category: slug }));
+        const parts = data.filter(p => typeof p?.pid === 'string' && p.pid.trim()).map(p => ({ ...p, ...(p.schema_data || {}), category: slug }));
         allComponents[slug] = parts;
         return parts;
     }
@@ -635,6 +637,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
     function hideGlobalSearch() {
         const gsBar = document.getElementById('global-search-bar');
         if (gsBar) { gsBar.style.display = 'none'; }
+        clearTimeout(globalSearchTimeout);
         const input = document.getElementById('global-search-input');
         if (input) input.value = '';
         const meta = document.getElementById('global-search-meta');
@@ -654,6 +657,10 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             return;
         }
 
+        if (indexState === 'loading') {
+            meta.textContent = 'Loading all categories…';
+            return;
+        }
         // Search across all loaded categories
         const results = [];
         for (const [slug, parts] of Object.entries(allComponents)) {
@@ -667,7 +674,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 
         // Update meta
         const catLabel = catLabels;
-        if (meta) meta.textContent = results.length === 0 ? 'No results' : `${results.length} result${results.length !== 1 ? 's' : ''}`;
+        if (meta) meta.textContent = (indexState === 'partial' ? 'Some categories unavailable. ' : '') +
+            (results.length === 0 ? 'No results' : `${results.length} result${results.length !== 1 ? 's' : ''}`);
 
         // Compute NDAA counts for filter pills
         const ndaaOk  = results.filter(p => p.ndaa_compliant === true).length;
@@ -687,7 +695,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 
         // Build NDAA pills HTML
         let pillsHtml = '';
-        if (ndaaOk + ndaaBad > 0) {
+        if (ndaaOk + ndaaBad + china + usa > 0) {
             pillsHtml = `<div class="ndaa-pills" id="global-ndaa-pills" style="padding:0 16px 8px">
                 <button aria-pressed="${activeNdaa==='all'}" class="ndaa-pill ${activeNdaa==='all'?'active-all':''}" data-ndaa="all">All (${results.length})</button>
                 ${ndaaOk  ? `<button class="ndaa-pill ${activeNdaa==='ndaa'?'active-ndaa':''}" data-ndaa="ndaa">NDAA ✓ (${ndaaOk})</button>` : ''}
@@ -698,13 +706,14 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         }
 
         // Hide category grid, show results list
-        let html = pillsHtml + '<div class="browse-list">';
+        let html = pillsHtml + '<div class="browse-list search-results">';
         if (filtered.length === 0) {
-            html += `<div class="browse-empty"><i class="ph ph-magnifying-glass" style="font-size:32px;display:block;margin-bottom:8px;opacity:0.3"></i>No parts match "${query}"${activeNdaa !== 'all' ? ' with current filter' : ''}</div>`;
+            html += `<div class="browse-empty"><i class="ph ph-magnifying-glass" style="font-size:32px;display:block;margin-bottom:8px;opacity:0.3"></i>No parts match "${esc(query)}"${activeNdaa !== 'all' ? ' with current filter' : ''}</div>`;
         } else {
             for (const p of filtered.slice(0, 100)) {
                 const hasImg = p.image_file && !p.image_file.startsWith('data:');
-                const price = p.price_usd ? '$' + parseFloat(p.price_usd).toLocaleString() : '';
+                const value = ForgeBuilderValues.price(p);
+                const price = value.amount == null ? esc(value.note) : '$' + value.amount.toFixed(2);
                 const catName = catLabels[p._category] || p._category;
                 html += `<div class="browse-item">
                     <div class="browse-item-img">
@@ -715,7 +724,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
                         <div class="browse-item-mfr">${p.manufacturer || ''}</div>
                         <div class="browse-item-pid">${p.pid}</div>
                     </div>
-                    ${price ? `<div class="browse-item-price">${price}</div>` : ''}
+                    <div class="browse-item-price">${price}</div>
+                    <a class="browse-item-build" href="/builder/?b=${encodeURIComponent(ForgeBuilderValues.encode([p.pid]))}">Start build with this part</a>
                 </div>`;
             }
             if (filtered.length > 100) {
@@ -1252,7 +1262,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             const ndaaBad = parts.filter(p => p.ndaa_compliant === false).length;
             const china   = parts.filter(p => (p.manufacturer_country || '').toLowerCase().includes('china')).length;
             const usa     = parts.filter(p => ['usa','united states'].includes((p.manufacturer_country || '').toLowerCase())).length;
-            if (ndaaOk + ndaaBad > 0) {
+            if (ndaaOk + ndaaBad + china + usa > 0) {
                 const pillsDiv = document.createElement('div');
                 pillsDiv.className = 'ndaa-pills';
                 pillsDiv.id = 'ndaa-pills';
@@ -1330,11 +1340,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         const clrBtn = document.getElementById('spec-filter-clear');
         if (clrBtn) clrBtn.style.display = anySpecActive ? '' : 'none';
 
-        const priceOf = p => {
-            const v = p.price_usd ?? p.approx_price ?? p.approx_price_usd;
-            const n = typeof v === 'number' ? v : parseFloat(String(v||'').replace(/[^\d.]/g,''));
-            return isFinite(n) ? n : null;
-        };
+        const priceOf = p => ForgeBuilderValues.price(p).amount;
         if (sort === 'name')      filtered = [...filtered].sort((a,b) => (a.name||'').localeCompare(b.name||''));
         else if (sort === 'name-desc') filtered = [...filtered].sort((a,b) => (b.name||'').localeCompare(a.name||''));
         else if (sort === 'mfr')       filtered = [...filtered].sort((a,b) => (a.manufacturer||'').localeCompare(b.manufacturer||''));
@@ -1472,10 +1478,15 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         let specsHtml = '';
         const shownKeys = new Set();
 
+        const value = ForgeBuilderValues.price(p);
+        if (value.amount == null || p.catalog_conflicts?.weight_g) {
+            const notices = [value.amount == null ? value.note : '', ForgeBuilderValues.weightNote(p)].filter(Boolean);
+            specsHtml += '<p class="modal-spec">' + notices.map(esc).join('<br>') + '</p>';
+        }
         // Priority fields
         for (const {k, label, fmt, cls} of PRIORITY_FIELDS) {
             const v = p[k];
-            if (v === null || v === undefined || v === '' || v === false && k !== 'ndaa_compliant') continue;
+            if (k !== 'ndaa_compliant' && (v == null || v === '' || v === false)) continue;
             let display = fmt ? fmt(v) : String(v);
             if (!display) continue;
             const valCls = cls ? cls(v) : '';

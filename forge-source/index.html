@@ -407,7 +407,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 </script>
 <!-- ── /Unified UAS-Nav ─────────────────────────────────────── -->
 
-<section id="build-intro" style="padding:18px 20px;border-bottom:1px solid var(--border)"><h1 style="font-size:24px;margin:0 0 6px">Drone builder</h1><p style="color:var(--text-d);font-size:13px;line-height:1.5;max-width:750px;margin:0 0 12px">Search parts, assemble a component list, and review recorded compatibility, cost, and weight. Your builds stay in this browser; export a copy to keep elsewhere.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><label>Saved build <select id="saved-builds" disabled aria-label="Saved build"></select></label><button class="btn btn-outline" id="new-build" disabled type="button">New build</button><label>Name <input id="build-name" disabled aria-label="Build name" maxlength="80" style="max-width:160px"></label><button class="btn btn-outline" id="rename-build" disabled type="button">Save name</button></div><p id="build-progress" style="color:var(--text-d);margin:0 0 12px">Choose a frame or search for a part to start your component list.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-outline" id="review-build">Review selected parts</button><a class="btn btn-outline" id="build-cost-link" href="/cost/?current=1">Review cost & weight</a><a class="btn btn-outline" href="/guides/">Find a guide</a></div><p id="build-storage-note" role="status" style="font-size:12px;color:var(--text-d)">Saved in this browser. Export a copy to keep it elsewhere.</p></section>
+<section id="build-intro" style="padding:18px 20px;border-bottom:1px solid var(--border)"><h1 style="font-size:24px;margin:0 0 6px">Drone builder</h1><p style="color:var(--text-d);font-size:13px;line-height:1.5;max-width:750px;margin:0 0 12px">Search parts, assemble a component list, and review recorded compatibility, cost, and weight. Your builds stay in this browser; export a copy to keep elsewhere.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><label>Saved build <select id="saved-builds" disabled aria-label="Saved build"></select></label><button class="btn btn-outline" id="new-build" disabled type="button">New build</button><label>Name <input id="build-name" disabled aria-label="Build name" maxlength="80" style="max-width:160px"></label><button class="btn btn-outline" id="rename-build" disabled type="button">Save name</button><button class="btn btn-outline" type="button" id="delete-build" disabled>Delete build</button></div><p id="build-progress" style="color:var(--text-d);margin:0 0 12px">Choose a frame or search for a part to start your component list.</p><div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn btn-outline" id="review-build">Review selected parts</button><a class="btn btn-outline" id="build-cost-link" href="/cost/?current=1">Review cost & weight</a><a class="btn btn-outline" href="/guides/">Find a guide</a></div><p id="build-storage-note" role="status" style="font-size:12px;color:var(--text-d)">Saved in this browser. Export a copy to keep it elsewhere.</p></section>
 <div id="app">
 
   <!-- Topbar -->
@@ -596,7 +596,30 @@ function workspaceControls(){
   const selected=ForgeBuildStore.active(buildDocument);selected.items=build;
   $('saved-builds').innerHTML=buildDocument.builds.map(b=>`<option value="${esc(b.id)}"${b.id===selected.id?' selected':''}>${esc(b.name)}</option>`).join('');
   $('build-name').value=selected.name;
+  $('delete-build').disabled=buildDocument.builds.length < 2;
 }
+function syncBuildUrl() {
+  const url = new URL(location.href);
+  url.searchParams.delete('b');
+  url.searchParams.set('build', buildDocument.active_id);
+  history.replaceState(history.state, '', url);
+}
+$('delete-build').addEventListener('click', () => {
+  const active = ForgeBuildStore.active(buildDocument);
+  if (!buildSession || buildDocument.builds.length < 2 || !confirm('Delete “' + active.name + '” from this browser?')) return;
+  const builds = buildDocument.builds.filter(b => b.id !== active.id);
+  try {
+    buildDocument = buildSession.save({...buildDocument, builds, active_id:builds[0].id});
+  } catch (error) {
+    $('build-storage-note').textContent = error.message;
+    return;
+  }
+  build = ForgeBuildStore.active(buildDocument).items;
+  buildPersisted = true;
+  syncBuildUrl();
+  $('build-storage-note').textContent = 'Build deleted from this browser.';
+  workspaceControls();updateBuildUI();renderFilterBar();renderGrid();
+});
 function chooseBuild(id){
   buildDocument.active_id=id;build=ForgeBuildStore.active(buildDocument).items;
   saveBuild();workspaceControls();updateBuildUI();renderFilterBar();renderGrid();
@@ -997,16 +1020,10 @@ const fmtCat = s => s.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase());
 // of an unhelpful generic "nothing loaded" state.
 let _dbLoadError = null;
 async function loadDB() {
-  // Fast path: if the static adapter already loaded the DB, reuse it (avoids double-fetch)
-  try {
-    if (window.__forgeAdapterReady) {
-      await Promise.race([window.__forgeAdapterReady, new Promise((_,rej) => setTimeout(rej, 10000))]);
-      const r = await fetch('/api/schema/');
-      if (r.ok) { const d = await r.json(); if (d && d.components) return d; }
-    }
-  } catch(e) { /* adapter not ready or timed out — fetch directly */ }
-
-  const cb = '?v=' + Date.now();
+  if ('__forgeAdapterReady' in window) {
+    try { return await window.__forgeAdapterReady; }
+    catch (error) { _dbLoadError = error.message; return null; }
+  }
   const paths = [
     '/static/forge_database.json',
     '../static/forge_database.json',
@@ -1017,7 +1034,7 @@ async function loadDB() {
     try {
       const ctrl = new AbortController();
       const tid = setTimeout(() => ctrl.abort(), 15000);
-      const r = await fetch(p + cb, { cache: 'no-store', signal: ctrl.signal });
+      const r = await fetch(p, { signal: ctrl.signal });
       clearTimeout(tid);
       if (r.ok) return await r.json();
       lastErr = `HTTP ${r.status} at ${p}`;
@@ -1216,7 +1233,12 @@ function openModal(pid) {
 
   // Specs
   const skip = new Set(['pid','category','name','manufacturer','description','link','image_file','tags','_cat','schema_data']);
-  const specs = Object.entries(p).filter(([k]) => !skip.has(k) && p[k] !== null && p[k] !== '' && p[k] !== undefined);
+  const resolvedPrice = values.price(p);
+  const resolvedWeight = values.weight(p);
+  const fields = {...p, price:resolvedPrice.amount == null ? resolvedPrice.note : '$' + resolvedPrice.amount.toFixed(2),
+    weight:resolvedWeight == null ? values.weightNote(p) : resolvedWeight + ' g'};
+  for (const key of ['catalog_conflicts','price_usd','approx_price','weight_g','compliance_history','compliance']) skip.add(key);
+  const specs = Object.entries(fields).filter(([k]) => !skip.has(k) && fields[k] != null && fields[k] !== '' && typeof fields[k] !== 'object');
   $('modal-specs').innerHTML = specs.map(([k,v]) =>
     `<div class="spec-row"><div class="spec-label">${esc(k.replace(/_/g,' '))}</div><div class="spec-value">${esc(Array.isArray(v)?v.join(', '):String(v))}</div></div>`
   ).join('');
@@ -1281,7 +1303,7 @@ function clearBuild() {
 
 function saveBuild() {
   ForgeBuildStore.active(buildDocument).items=build;
-  try{if(!buildSession)throw new Error('Browser storage is unavailable.');buildSession.save(buildDocument);buildPersisted=true;$('build-storage-note').textContent='Saved in this browser. Export a copy to keep it elsewhere.';}
+  try{if(!buildSession)throw new Error('Browser storage is unavailable.');buildSession.save(buildDocument);buildPersisted=true;syncBuildUrl();$('build-storage-note').textContent='Saved in this browser. Export a copy to keep it elsewhere.';}
   catch(error){buildPersisted=false;$('build-storage-note').textContent=error.message+' Export before leaving.';}
 }
 
@@ -1365,7 +1387,7 @@ function updateBuildUI() {
   ).join('') : '';
 
   $('bom-rows').innerHTML = rows.map(row =>
-    `<div class="bom-row"><span class="bom-name">${esc(row.name)} × ${row.qty||1}</span><span class="bom-price">${row.price == null ? esc(row.priceNote) : '$' + (row.price*(row.qty||1)).toFixed(2)}</span></div>`
+    `<div class="bom-row"><span class="bom-name">${esc(row.name)} × ${row.qty||1}${row.weightNote ? '<br>'+esc(row.weightNote) : ''}</span><span class="bom-price">${row.price == null ? esc(row.priceNote) : '$' + (row.price*(row.qty||1)).toFixed(2)}</span></div>`
   ).join('');
 
   bom.style.display = 'block';

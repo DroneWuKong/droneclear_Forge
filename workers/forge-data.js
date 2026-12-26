@@ -29,6 +29,33 @@ const CORS = {
   'Access-Control-Allow-Headers': 'Content-Type, Authorization',
 };
 
+// Related datasets must come from a single validated Pages deployment.
+// Independent KV updates can be fresh while describing different corpora.
+const RELEASE_DATASETS = new Set(['dataset_catalog','actor_fingerprints',
+  'article_event_clusters','threat_scores','data_quality_score','source_coverage_matrix']);
+
+async function releasedData(request, env, type, params, context) {
+  const read = path => env.ASSETS.fetch(new Request(new URL(path, request.url)));
+  try {
+    const manifest = await read('/patterns-release.json');
+    if (!manifest.ok) throw new Error('Missing publication manifest');
+    const {revision, files} = await manifest.json();
+    if (!/^[a-f0-9]{40}$/.test(revision) || !files[type]) throw new Error('Incomplete publication');
+    const asset = await read('/static/' + type + '.json?v=' + revision);
+    if (!asset.ok) throw new Error('Missing publication asset');
+    const bytes = await asset.arrayBuffer();
+    const hash = await crypto.subtle.digest('SHA-256', bytes);
+    const digest = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
+    if (digest !== files[type]) throw new Error('Mixed publication');
+    const result = await parseAndServe(new TextDecoder().decode(bytes), type,
+      'static:/static/' + type + '.json', params, env, context);
+    result.headers.set('X-Publication-Revision', revision);
+    return result;
+  } catch {
+    return resp({type, error:'Consistent evidence publication unavailable'},503,{'Retry-After':'300'});
+  }
+}
+
 const NO_CACHE = {
   'Cache-Control': 'no-store, max-age=0',
   'CDN-Cache-Control': 'no-store',
@@ -418,6 +445,9 @@ export default {
     }
 
     if (request.method !== 'GET' && request.method !== 'HEAD') return resp({ error: 'GET or POST required' }, 405);
+    if (RELEASE_DATASETS.has(type) && env.ASSETS) {
+      return releasedData(request, env, type, url.searchParams, context);
+    }
     const loadType = type === 'daily_changes' ? 'flags' : type;
     const failures = [];
     let rejected = null;

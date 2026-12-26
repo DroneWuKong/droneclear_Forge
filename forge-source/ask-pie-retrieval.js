@@ -916,7 +916,32 @@
         try { localStorage.setItem('patterns.research.packets.v1',JSON.stringify(rows.filter((_,index) => index !== Number(button.dataset.remove)))); listSaved(); } catch { status.textContent = 'Browser storage is unavailable.'; }
       }));
     }
+    function clearPacket() {
+      current = null;
+      document.querySelectorAll('[data-packet-results]').forEach(node => {node.hidden=true;});
+      for (const node of [directNode,contextNode,analyticNode,citationNode,summary,coverageNode]) node.replaceChildren();
+      document.getElementById('save-packet').disabled = document.getElementById('export-packet').disabled = true;
+      const advanced = document.getElementById('advanced-search');
+      if (advanced) advanced.href = '/pie-search/';
+    }
+    async function landing() {
+      const serial = ++generation;
+      if (controller) controller.abort();
+      controller = new AbortController();
+      clearPacket();
+      status.textContent = 'Loading index coverage…';
+      try {
+        const result = await researchRequest({view:'summary'},controller.signal);
+        if (serial !== generation) return;
+        coverage({...result.data,source:result.source});
+        status.textContent = Object.values(result.data.counts || {}).reduce((a,b) => a+Number(b),0).toLocaleString() +
+          ' indexed records. Search requests return at most 48 records. Full article bodies load only on demand.';
+      } catch(error) {
+        if (serial === generation) status.textContent=error.message;
+      }
+    }
     async function run(query, updateUrl, record) {
+      clearPacket();
       const serial = ++generation;
       if (controller) controller.abort(); controller = new AbortController();
       if (!record && !queryTerms(query).length) { status.textContent = 'Enter a specific actor, technology, program, or source term.'; return; }
@@ -958,12 +983,12 @@
         status.textContent = `${ranked.length} records in this packet${data.total_matches != null ? ` of ${data.total_matches} matching records` : ''}. ${data.meta?.availability || 'availability unknown'} coverage. Open source details for publication revisions.`;
       } catch (error) {
         if (serial !== generation || error.name === 'AbortError') return;
-        status.textContent = `Research unavailable: ${error.message}. Existing displayed evidence has not been refreshed.`;
+        status.textContent = `Research unavailable: ${error.message}. Retry the search or open a saved packet.`;
       }
     }
     form.addEventListener('submit', event => {event.preventDefault(); run(input.value.trim(),true);});
     document.querySelectorAll('[data-example]').forEach(button => button.addEventListener('click', () => {input.value=button.dataset.example || '';run(input.value,true);}));
-    window.addEventListener('popstate', () => {const params=new URL(location.href).searchParams; input.value=params.get('q') || ''; if (params.get('record') || input.value) run(input.value,false,params.get('record'));});
+    window.addEventListener('popstate', () => {const params=new URL(location.href).searchParams; input.value=params.get('q') || ''; if (params.get('record') || input.value) run(input.value,false,params.get('record')); else void landing();});
     document.getElementById('save-packet').addEventListener('click', () => {
       if (!current) return;
       try { writeSaved(localStorage,current); listSaved(); status.textContent='Evidence packet saved on this browser with its citations and source revision.'; } catch(error) {status.textContent=error.message;}
@@ -978,9 +1003,8 @@
     input.value=params.get('q') || '';
     if (input.value || params.get('record')) await run(input.value,false,params.get('record'));
     else {
-      try { const result=await researchRequest({view:'summary'}); coverage({...result.data,source:result.source}); status.textContent=`${Object.values(result.data.counts || {}).reduce((a,b) => a+Number(b),0).toLocaleString()} indexed records. Search requests return at most 48 records; full article bodies load only on demand.`; }
-      catch(error) {status.textContent=error.message;}
-      input.focus();
+      await landing();
+      if (!input.value && !current) input.focus();
     }
   }
 

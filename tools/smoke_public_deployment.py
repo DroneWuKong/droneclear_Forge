@@ -397,6 +397,13 @@ def validate_corpus_actor_parity(
         errors.append("publication parity: corpus or actor article count is missing")
     elif corpus_count != actor_count:
         errors.append(f"publication parity: catalog corpus {corpus_count} != actor corpus {actor_count}")
+    event_count = (events.get('meta') or {}).get('total_input_articles')
+    revisions = [s.headers.get('x-publication-revision') for s in
+                 (catalog_snapshot, actors_snapshot, events_snapshot)]
+    if any(revisions) and (not all(revisions) or len(set(revisions)) != 1):
+        errors.append('publication parity: catalog, actor and event revisions disagree')
+    if (any(revisions) or event_count is not None) and event_count != corpus_count:
+        errors.append('publication parity: event corpus differs from catalog')
     fingerprints = {row.get("actor"): row.get("article_mention_count") for row in actors.get("fingerprints") or [] if isinstance(row, dict)}
     for row in events.get("actor_summary") or []:
         if isinstance(row, dict) and row.get("actor") in fingerprints:

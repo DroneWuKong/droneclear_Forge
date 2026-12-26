@@ -12,17 +12,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import sqlite3
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 DEFAULT_DB_PATH = Path("forge-source/forge_database.json")
-
-# Heuristic: 2-6 uppercase letters + dash + 4-digit number (matches PID format,
-# excludes protocol names like AES-256, RS-232, RS-422, STANAG-4738)
-PID_REF_RE = re.compile(r"^[A-Z]{2,6}-\d{4,6}$")
 
 CORE_FIELDS = ("pid", "name", "manufacturer")
 
@@ -40,6 +35,10 @@ def load_source(path: Path) -> dict[str, list[dict]]:
     if isinstance(data, list):
         return {path.stem: data}
     if isinstance(data, dict):
+        if isinstance(data.get("components"), dict):
+            # Industry directories are separate schemas, not component rows.
+            return {**data["components"], "drone_models": data.get("drone_models", []),
+                    "build_guides": data.get("build_guides", [])}
         categories = {}
         for k, v in data.items():
             if isinstance(v, list) and v and isinstance(v[0], dict):
@@ -143,20 +142,23 @@ def run_checks(conn: sqlite3.Connection, categories: dict[str, list[dict]]):
     else:
         ok.append("no cross-category duplicate PIDs")
 
-    # Only check core fields for entries that have a PID (non-parts entries
-    # like platforms, events, programs use different schemas).
+    # Non-component lists use different identities. Never exclude blank IDs
+    # from the very query testing whether a component ID is missing.
     # Skip manufacturer for build configs that reference parts but aren't
     # manufactured themselves.
     _MFR_SKIP = ("drone_models", "build_guides")
     for field in CORE_FIELDS:
         extra = ""
+        predicate = "pid IS NOT NULL AND pid != ''"
+        if field == "pid":
+            predicate = "category NOT IN ('build_guides','drone_models')"
         if field == "manufacturer":
             skip_clause = " AND category NOT IN ({})".format(
                 ",".join(f"'{c}'" for c in _MFR_SKIP))
             extra = skip_clause
         missing = conn.execute(
             f"SELECT category, COUNT(*) AS n FROM parts "
-            f"WHERE pid IS NOT NULL AND pid != '' "
+            f"WHERE {predicate} "
             f"AND ({field} IS NULL OR {field} = '') "
             f"{extra} "
             f"GROUP BY category HAVING n > 0 ORDER BY n DESC"
@@ -185,13 +187,12 @@ def run_checks(conn: sqlite3.Connection, categories: dict[str, list[dict]]):
         ).fetchall()
     }
     orphans: dict[str, int] = defaultdict(int)
-    for cat, parts in categories.items():
-        for p in parts:
-            if not isinstance(p, dict):
-                continue
-            for val in _walk_strings(p):
-                if PID_REF_RE.match(val) and val not in all_pids:
-                    orphans[val] += 1
+    for model in categories.get("drone_models", []):
+        for refs in (model.get("relations") or {}).values():
+            for ref in refs or []:
+                pid = ref.get("pid") if isinstance(ref, dict) else ref
+                if pid and pid not in all_pids:
+                    orphans[pid] += 1
     if orphans:
         for ref, n in sorted(orphans.items(), key=lambda kv: -kv[1])[:20]:
             issues.append(f"orphan PID reference '{ref}' ({n} occurrences)")
@@ -202,17 +203,6 @@ def run_checks(conn: sqlite3.Connection, categories: dict[str, list[dict]]):
         ok.append("no orphan PID references found")
 
     return ok, issues
-
-
-def _walk_strings(obj):
-    if isinstance(obj, str):
-        yield obj
-    elif isinstance(obj, dict):
-        for v in obj.values():
-            yield from _walk_strings(v)
-    elif isinstance(obj, list):
-        for v in obj:
-            yield from _walk_strings(v)
 
 
 def _count_unparseable(categories, field):
