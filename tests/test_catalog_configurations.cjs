@@ -265,3 +265,50 @@ test('radio profiles and software stay distinct from the selected physical assem
   assert.equal(staged(input(geprc.pid,{platform:'esp32-c3'}))[0].weight_g,null);
   assert.equal(staged(input('MTR-1174',{kv:2450}))[0].weight_g,null);
 });
+
+
+test('specifications and reviewed mass apply together to the matching revision', () => {
+  const [antenna,prop,wing,whoop,h7] = staged(...[
+    'ANT-1369','PRP-1449','FC-1015','FC-1105','FC-1012'
+  ].map(pid=>input(pid)));
+  assert.equal(antenna.frequency_ghz,5.8);
+  assert.equal(antenna.weight_g,7);
+  assert.equal(prop.hub_type,'standard');
+  assert.equal(prop.weight_g,3.5);
+  assert.equal(wing.esc_firmware,'BLHeli_32');
+  assert.match(wing.catalog_review.weight_g.note,/soldered ESC/);
+  assert.equal(wing.weight_g,null);
+  assert.equal(wing.catalog_review.weight_g.status,'identity');
+  assert.equal(whoop.cell_count_min,1);
+  assert.equal(whoop.cell_count_max,1);
+  assert.equal(h7.cell_count_max,8);
+  assert.equal(h7.weight_g,4);
+  for (const delta of [{frequency_ghz:2.4},{sku:'OTHER'},{name:'Another model'},
+      {compatibility:{frequency_ghz:2.4}},{schema_data:{frequency_ghz:2.4,weight_g:2}}]) {
+    const p=staged(input('ANT-1369',delta))[0];
+    assert.equal(p.weight_g,null);
+    assert.equal(p.catalog_review?.weight_g,undefined);
+    assert.equal(p.frequency_ghz,delta.frequency_ghz ?? 8);
+  }
+  const [newFeed]=staged(input('PRP-1449',{hub_type:'press-fit'}));
+  assert.equal(newFeed.hub_type,'press-fit');
+  assert.equal(newFeed.weight_g,null);
+});
+
+test('feed corrections update nested compatibility and installed quantities', () => {
+  const prop=input('PRP-1449',{compatibility:{hub_type:'T-mount',_compat_hard:['hub_type']},
+    tags:['4in','t-mount','2-blade']});
+  const fc=input('FC-1105',{compatibility:{mounting_pattern_mm:30.5,_compat_hard:['mounting_pattern_mm','imu']}});
+  const [p,b,frame,bare,printed]=staged(prop,fc,input('FRM-1107'));
+  assert.equal(p.compatibility.hub_type,'standard');
+  assert.deepEqual(p.tags,['4in','2-blade']);
+  assert.equal(b.compatibility.mounting_pattern_mm,undefined);
+  assert.deepEqual(b.compatibility._compat_hard,['imu']);
+  assert.deepEqual(frame.variant_ids,[bare.pid,printed.pid]);
+  assert.equal(values.weight(frame),null);
+  assert.equal(values.weight(printed)-values.weight(bare),27);
+  const rows=values.rows([{pid:printed.pid,qty:1},{pid:p.pid,qty:4}],[printed,p]);
+  assert.equal(values.totals(rows).weight,171);
+  assert.equal(values.totals(rows).unknownWeights,0);
+  assert.match(values.csv(rows),/Per 4×4.5/);
+});

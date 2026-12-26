@@ -6,6 +6,45 @@ function validGtin(code) {
   return [...code].reverse().reduce((sum, d, i) => sum + Number(d) * (i%2 ? 3 : 1), 0)%10 === 0;
 }
 
+// Fields allowed in the reviewed corrections. A rectangular mount or a
+// carrier interface cannot be represented by the square-spacing field.
+const corrections = {
+  frequency_ghz: [5.8],
+  hub_type: ['standard'],
+  cell_count_min: [1],
+  cell_count_max: [1,8],
+  mounting_pattern_mm: [null],
+  mounting_hole_size: [null],
+};
+
+function applyCorrections(part, sku, expected, overrides) {
+  const changes = Object.entries(overrides || {});
+  // Check every field before mutating any of the three representations.
+  for (const [key,value] of changes) {
+    if (!sku || !expected.manufacturer || !Object.hasOwn(expected,key) ||
+        !Object.hasOwn(corrections,key) || !corrections[key].includes(value))
+      throw Error('Invalid catalog correction for ' + part.pid);
+    if ([part.compatibility, part.schema_data].some(data =>
+        data?.[key] != null && data[key] !== expected[key] && data[key] !== value)) return false;
+  }
+  for (const [key,value] of changes) {
+    for (const target of [part, part.schema_data, part.compatibility]) {
+      if (!target || !Object.hasOwn(target,key)) continue;
+      if (value === null) {
+        delete target[key];
+        for (const keys of ['_compat_hard','_compat_soft']) {
+          if (Array.isArray(target[keys])) target[keys] = target[keys].filter(k=>k !== key);
+        }
+      } else {
+        target[key] = value;
+      }
+    }
+    if (key === 'hub_type' && Array.isArray(part.tags))
+      part.tags = part.tags.filter(tag=>tag !== expected.hub_type.toLowerCase());
+  }
+  return true;
+}
+
 function identifyProduct(part, record) {
   const {expected, sku, listing, gtin, part_number, reference, model, board, drop_template} = record;
   const safe = url => {
@@ -28,13 +67,14 @@ function identifyProduct(part, record) {
   for (const [key,value] of Object.entries({sku,gtin,part_number,mpn:part_number})) {
     if (value && part[key] != null && String(part[key]) !== value) return false;
   }
+  if (record.overrides && !applyCorrections(part, sku, expected, record.overrides)) return false;
   part.catalog_identifiers = {
     ...(sku && {sku,listing}), ...(gtin && {gtin}),
     ...(part_number && {part_number}), ...(model && {model}),
     ...(reference && {reference}), ...(board && {board})
   };
-  // A few imported child SKUs carry the parent bundle's description.
-  if (drop_template && /^(?:Motor by (?:BrotherHobby|RCINPOWER|Tiger Motors)\. mm x mm stator\.\.$|The TBS Stardust SB5 Race edition takes frame engineering|Get HD footage and more with the Caddx Vista Special Combo!|The Lumenier ZIP 2407 (?:1700|1750|2550)kv Motor\.|FPV camera by Foxeer\. sensor\. ° FOV\.$)/.test(part.description))
+  // Remove imported placeholders only when they still match the known template.
+  if (drop_template && /^(?:Motor by (?:iFlight|BrotherHobby|RCINPOWER|Tiger Motors)\. mm x mm stator\.\.$|The TBS Stardust SB5 Race edition takes frame engineering|Get HD footage and more with the Caddx Vista Special Combo!|The Lumenier ZIP 2407 (?:1700|1750|2550)kv Motor\.|FPV camera by Foxeer\. sensor\. ° FOV\.$)/.test(part.description))
     delete part.description;
   return true;
 }

@@ -38,7 +38,12 @@
   }
   function weightNote(part) {
     const conflict = weightConflict(part);
-    if (conflict && part.catalog_review?.weight_g) {
+    const evidence = part?.catalog_review?.weight_g;
+    if (!conflict && evidence?.status === 'supported' && weight(part) != null) {
+      // Keep unit and assembly scope with the value when exporting a build.
+      return evidence.note || '';
+    }
+    if (conflict && evidence) {
       if (part.catalog_hardware?.kind === 'generic') return 'Firmware profile. Choose a physical board for weight.';
       if (part.catalog_hardware?.kind === 'integrated') return 'Integrated radio. Use the host assembly weight.';
       if (part.catalog_review.weight_g.status === 'software') return 'Software. Use the host hardware weight.';
