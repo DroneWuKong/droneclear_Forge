@@ -13,10 +13,10 @@ const corrections = {
   gain_dbi: [5.4],
   antenna_type: ['directional'],
   hub_type: ['standard'],
-  cell_count_min: [1,3],
+  cell_count_min: [null,1,3],
   imu: ['MPU6500'],
   esc_current_a: [45],
-  cell_count_max: [1,8],
+  cell_count_max: [null,1,8],
   mounting_pattern_mm: [null],
   mounting_hole_size: [null],
 };

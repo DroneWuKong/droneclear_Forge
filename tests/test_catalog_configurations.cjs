@@ -11,7 +11,7 @@ function input(pid, extra={}) {
   const scope=r.scope;
   return {pid, ...(scope?.tag && {manufacturer:scope.manufacturer,tags:[scope.tag],
     category:scope.category,form_factor:scope.form_factor}),
-    ...(scope?.kind==='included' && {category:'receivers'}), name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{weight_g:nested},
+    ...(scope?.kind==='included' && {category:scope.category ?? 'receivers'}), name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{weight_g:nested},
     price_usd, approx_price, ndaa_compliant:true, ...extra};
 }
 function staged(...items) {
@@ -225,7 +225,7 @@ test('repeated retailer SKUs retain both saved IDs and use one reviewed offer', 
     assert.equal(p.catalog_same_product.pid,items[i^1].pid);
     assert.equal(p.approx_price,p.price_usd);
     assert.equal(values.price(p).amount,p.price_usd);
-    assert.equal(p.weight_g,null);
+    assert.equal(p.weight_g,i<2 ? null : 2.5);
     assert.match(p.catalog_review.price_usd.source,/^https:\/\/www\.getfpv\.com\//);
   }
   const snapshot=structuredClone(items);
@@ -427,4 +427,48 @@ test('only an installed host with the reviewed identity covers a built-in receiv
   const [stale]=staged(input(rx,{firmware:'another'}));
   assert.ok(stale.catalog_conflicts.weight_g);
   assert.equal(stale.catalog_review,undefined);
+});
+
+test('included handset targets require the matched radio and leave an absent handset unweighed', () => {
+  const ids = Object.keys(parts).filter(id=>parts[id].scope?.category === 'control_link_tx');
+  assert.equal(ids.length,8);
+  for (const id of ids) {
+    const [profile] = staged(input(id));
+    assert.equal(profile.catalog_review.weight_g.scope,'included');
+    assert.equal(profile.catalog_conflicts?.weight_g,undefined);
+    assert.equal(values.weight(profile),null);
+    const rows = values.rows([{pid:id}],[profile]);
+    assert.equal(values.totals(rows).unknownWeights,1);
+    assert.match(values.csv(rows),/host assembly/);
+    for (const drift of [{category:'receivers'},{layout_file:'new.json'},{firmware:'external'}]) {
+      const [stale] = staged(input(id,drift));
+      assert.deepEqual(stale.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+      assert.equal(stale.catalog_review?.weight_g,undefined);
+    }
+  }
+});
+
+test('the FrSky receiver listing covers the entire Scisky controller', () => {
+  const fc = input('FC-1369',{compatibility:{imu:null,mounting_pattern_mm:null,
+    cell_count_min:null,cell_count_max:null,_compat_hard:['mounting_pattern_mm'],_compat_soft:['cell_count_min','cell_count_max']}});
+  const [board,radio] = staged(fc,input('RCV-1139'));
+  for (const p of [board,radio]) {
+    assert.equal(p.weight_g,2.5);
+    assert.equal(p.schema_data.weight_g,2.5);
+    assert.match(values.weightNote(p),/6837/);
+    assert.deepEqual(p.catalog_review.weight_g.prior,parts[p.pid].weight_g.prior);
+  }
+  assert.equal(board.imu,'MPU6500');
+  assert.equal(board.compatibility.imu,board.imu);
+  for (const key of ['mounting_pattern_mm','mounting_hole_size','cell_count_min','cell_count_max']) {
+    assert.ok(!Object.hasOwn(board,key));
+    assert.ok(!Object.hasOwn(board.compatibility,key));
+  }
+  assert.deepEqual(board.compatibility._compat_hard,[]);
+  assert.deepEqual(board.compatibility._compat_soft,[]);
+  for (const drift of [{imu:'other'},{sku:'6838'},{cell_count_min:2},{schema_data:{weight_g:6,cell_count_max:2}}]) {
+    const [stale]=staged(input(board.pid,drift));
+    assert.equal(stale.weight_g,null);
+    assert.equal(stale.mounting_pattern_mm,30.5);
+  }
 });

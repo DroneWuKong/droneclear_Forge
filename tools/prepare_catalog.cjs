@@ -102,7 +102,10 @@ function matchesScope(p, entry) {
   }
   if (scope.kind === 'included' && w.status === 'firmware' &&
       entry.hardware?.kind === 'integrated' && entry.hardware.officialLine) {
-    return p.category === 'receivers';
+    const category = scope.category ?? 'receivers';
+    if (category === 'control_link_tx')
+      return p.category === category && entry.hardware.target.includes('.tx_2400.') && !scope.hosts;
+    return category === 'receivers' && p.category === category && entry.hardware.target.includes('.rx_');
   }
   throw Error('Invalid catalog weight scope for ' + p.pid);
 }
