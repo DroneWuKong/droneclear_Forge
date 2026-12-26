@@ -100,9 +100,17 @@ function matchesScope(p, entry) {
     return p.manufacturer === scope.manufacturer && p.category === scope.category &&
       (p.form_factor ?? null) === (scope.form_factor ?? null) && Array.isArray(p.tags) && p.tags.includes(scope.tag);
   }
-  if (scope.kind === 'included' && w.status === 'firmware' &&
-      entry.hardware?.kind === 'integrated' && entry.hardware.officialLine) {
+  if (scope.kind === 'included' && w.status === 'firmware' && entry.hardware?.kind === 'integrated') {
     const category = scope.category ?? 'receivers';
+    // An archived board needs an immutable target addition and host documentation.
+    // Never transfer a whole-board measurement based on an archived name alone.
+    if (!entry.hardware.officialLine) {
+      const {target, reference} = entry.hardware;
+      const proof = target === 'oxbot.rx_2400.aio' && scope.board === 'OXBOTF43512AAIO' &&
+        !scope.hosts && /^https:\/\/github\.com\/BUSHA\/targets\/commit\/[a-f0-9]{40}$/.test(reference) &&
+        entry.references.includes(reference) && w.source.startsWith('https://wiki.oxbot.cn/');
+      if (!proof) throw Error('Missing host evidence for ' + p.pid);
+    }
     if (category === 'control_link_tx')
       return p.category === category && entry.hardware.target.includes('.tx_2400.') && !scope.hosts;
     return category === 'receivers' && p.category === category && entry.hardware.target.includes('.rx_');

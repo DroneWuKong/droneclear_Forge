@@ -127,7 +127,8 @@ test('radio profiles distinguish registry hardware, integrated radios and direct
 });
 
 test('changed hardware cannot inherit a mass, registry link, band correction or configuration', () => {
-  for (const id of ['RX-MAFIA-IFLIGHT-dual500','RX-MAFIA-HAPPYMOD-ep']) {
+  for (const id of ['RX-MAFIA-IFLIGHT-dual500','RX-MAFIA-HAPPYMOD-ep','RX-MAFIA-OXBOT-aio',
+      'RX-MAFIA-SPEEDYBE-aio','TX-MAFIA-BETAFPV-nano900','TX-MAFIA-BETAFPV-nano2g4']) {
     for (const key of Object.keys(parts[id].hardware.expected)) {
       const items = staged(input(id,{[key]:'changed',frequency:'500 MHz (non-standard)',frequency_ghz:.9}));
       assert.equal(items.length,1);
@@ -586,5 +587,31 @@ test('Mamba 128K decisions require the reviewed firmware, footprint and exact cu
       assert.deepEqual(other.catalog_conflicts.weight_g,record.prior);
       assert.equal(other.catalog_review?.weight_g,undefined);
     }
+  }
+});
+
+test('original Nano module weights exclude antennas and both AIO profiles require a host', () => {
+  for (const name of ['nano900','nano2g4']) {
+    const id='TX-MAFIA-BETAFPV-'+name;
+    const [unit] = staged(input(id));
+    assert.equal(unit.weight_g,29);
+    assert.equal(unit.schema_data.weight_g,29);
+    assert.equal(unit.catalog_hardware.kind,'product');
+    assert.match(values.weightNote(unit),/antenna separately/);
+    assert.equal(unit.catalog_review.weight_g.prior[0],800);
+  }
+  assert.equal(staged(input('TX-MAFIA-BETAFPV-nanov2'))[0].weight_g,28);
+  for (const pid of ['RX-MAFIA-SPEEDYBE-aio','RX-MAFIA-OXBOT-aio']) {
+    const [profile]=staged(input(pid));
+    assert.equal(profile.catalog_review.weight_g.scope,'included');
+    assert.equal(profile.catalog_conflicts?.weight_g,undefined);
+    assert.equal(profile.weight_g,null);
+    assert.deepEqual(profile.catalog_review.weight_g.prior,parts[pid].weight_g.prior);
+    const rows=values.rows([{pid}],[profile]);
+    assert.equal(values.totals(rows).unknownWeights,1);
+    assert.match(values.csv(rows),/host assembly/);
+    const [changed]=staged(input(pid,{category:'another'}));
+    assert.deepEqual(changed.catalog_conflicts.weight_g,parts[pid].weight_g.prior);
+    assert.equal(changed.catalog_review?.weight_g,undefined);
   }
 });
