@@ -6,6 +6,8 @@ from tools.patterns_release import DATASETS, validate_group
 class ReleaseTests(unittest.TestCase):
     def test_gate_rejects_mixed_generations_even_with_the_same_count(self):
         group = {key: {'meta': {'generated_at': '2025-01-01'}} for key in DATASETS}
+        group['miner_health'] = {'timestamp': '2025-01-01'}
+        group['forecast_review_queue'] = {'generated_at': '2025-01-01'}
         group['dataset_catalog']['datasets'] = [
             {'id': name, 'generated_at': '2025-01-01'} for name in DATASETS[1:]
         ] + [{'id': 'intel_articles', 'record_count': 4}]
@@ -15,6 +17,11 @@ class ReleaseTests(unittest.TestCase):
         group['article_event_clusters']['actor_summary'] = [actor.copy()]
         group['article_event_clusters']['meta']['total_input_articles'] = 4
         self.assertEqual(validate_group(group), 4)
+        for name, field in [('miner_health', 'timestamp'), ('forecast_review_queue', 'generated_at')]:
+            bad = copy.deepcopy(group)
+            bad[name][field] = '2024-12-31'
+            with self.assertRaises(ValueError):
+                validate_group(bad)
         for key in ['generated_at', 'total_input_articles']:
             bad = copy.deepcopy(group)
             bad['article_event_clusters']['meta'][key] = 5

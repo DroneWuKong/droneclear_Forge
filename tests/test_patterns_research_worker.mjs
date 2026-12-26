@@ -90,7 +90,12 @@ for (const [type,schema] of [['forecast_review_queue','forecast-review-queue-v1'
     const valid=type==='code_evolution_review_queue'
       ? {...codeReviewQueue,generated_at:now}
       : {schema_version:schema,generated_at:now,records:[{prediction_id:'P',state:'pending'}],...(type==='forecast_review_queue'?{counts:{pending:1}}:{})};
-    const response=await worker.fetch(request('type='+type),{ASSETS:{fetch:async()=>Response.json(valid)}});assert.equal(response.status,200);const result=await response.json();assert.equal(result.data.records.length,1);assert.match(result.source,/static/);
+    const revision='a'.repeat(40);
+    const files={[type]:createHash('sha256').update(JSON.stringify(valid)).digest('hex')};
+    const response=await worker.fetch(request('type='+type),{ASSETS:{fetch:async req=>
+      new URL(req.url).pathname==='/patterns-release.json'?Response.json({revision,files}):Response.json(valid)}});
+    if (type==='forecast_review_queue') assert.equal(response.headers.get('X-Publication-Revision'),revision);
+    assert.equal(response.status,200);const result=await response.json();assert.equal(result.data.records.length,1);assert.match(result.source,/static/);
     const stale={...valid,generated_at:'2020-01-01T00:00:00Z'};assert.equal((await worker.fetch(request('type='+type),{PIE_OUTPUTS:{get:async()=>JSON.stringify(stale)}})).status,type==='code_evolution_review_queue'?200:503);
     const malformed={...valid,records:null};const bad=await worker.fetch(request('type='+type),{PIE_OUTPUTS:{get:async()=>JSON.stringify(malformed)}});assert.equal(bad.status,503);assert.match((await bad.json()).error,/publication controls/);
     const write=await worker.fetch(new Request('https://uas-patterns.com/api/data?type='+type,{method:'POST',body:JSON.stringify(valid)}),{FORGE_BLOBS_ADMIN_KEY:'test'});assert.equal(write.status,405);

@@ -32,7 +32,8 @@ const CORS = {
 // Related datasets must come from a single validated Pages deployment.
 // Independent KV updates can be fresh while describing different corpora.
 const RELEASE_DATASETS = new Set(['dataset_catalog','actor_fingerprints',
-  'article_event_clusters','threat_scores','data_quality_score','source_coverage_matrix']);
+  'article_event_clusters','threat_scores','data_quality_score','source_coverage_matrix',
+  'forecast_review_queue','miner_health']);
 
 async function releasedData(request, env, type, params, context) {
   const read = path => env.ASSETS.fetch(new Request(new URL(path, request.url)));

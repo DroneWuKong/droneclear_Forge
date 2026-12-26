@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 
 DATASETS = ('dataset_catalog', 'actor_fingerprints', 'article_event_clusters',
-            'threat_scores', 'data_quality_score', 'source_coverage_matrix')
+            'threat_scores', 'data_quality_score', 'source_coverage_matrix',
+            'forecast_review_queue', 'miner_health')
 
 
 def validate_group(data):
@@ -17,7 +18,8 @@ def validate_group(data):
             count != events['meta']['total_input_articles']):
         raise ValueError('Patterns article, actor and event counts disagree')
     for name in DATASETS[1:]:
-        stamp = data[name].get('meta', data[name]).get('generated_at')
+        stamp = (data[name].get('timestamp') if name == 'miner_health' else
+                 data[name].get('meta', data[name]).get('generated_at'))
         if not stamp or catalog[name]['generated_at'] != stamp:
             raise ValueError(f'Catalog generation mismatch for {name}')
     mentions = {row['actor']: row['article_mention_count'] for row in actors['fingerprints']}
@@ -35,7 +37,7 @@ def write_release(destination, revision):
         filename = name + '.json'
         raw = (root/'static'/filename).read_bytes()
         digest = hashlib.sha256(raw).hexdigest()
-        row = inputs[filename]
+        row = inputs['intel-db/' + filename if name == 'miner_health' else filename]
         if (not row.get('revision_verified') or row.get('upstream_ref') != revision or
                 row.get('sha256') != digest):
             raise ValueError(f'Unpinned or altered publication input {name}')
