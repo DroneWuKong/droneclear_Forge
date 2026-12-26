@@ -5,6 +5,28 @@ const zlib = require('node:zlib');
 const ask = require('../forge-source/ask-pie-retrieval.js');
 const normal = require('../forge-source/intel-normalization.js');
 
+// Same limits and integrity contract as the Worker reader. Only the stored
+// representation changes; consumers receive the original UTF-8 JSON bytes.
+function readCompressedPagesJSON(inputDir, gzipName, metadataName) {
+  const metadataPath = path.join(inputDir, metadataName);
+  if (fs.statSync(metadataPath).size > 1024) throw new Error('Pages JSON manifest exceeds its transport limit');
+  const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+  if (!metadata || metadata.schema !== 'kv-json-gzip-v1' || metadata.encoding !== 'gzip'
+      || !Number.isSafeInteger(metadata.uncompressed_bytes) || metadata.uncompressed_bytes < 1
+      || metadata.uncompressed_bytes > 64*1024*1024 || !/^[a-f0-9]{64}$/.test(metadata.sha256 || '')) {
+    throw new Error('Invalid Pages JSON transport manifest');
+  }
+  const gzipPath = path.join(inputDir, gzipName);
+  if (fs.statSync(gzipPath).size > 25*1024*1024) throw new Error('Stored Pages JSON exceeds its transport limit');
+  const raw = zlib.gunzipSync(fs.readFileSync(gzipPath), {maxOutputLength:metadata.uncompressed_bytes});
+  if (raw.length !== metadata.uncompressed_bytes || crypto.createHash('sha256').update(raw).digest('hex') !== metadata.sha256) {
+    throw new Error('Pages JSON transport integrity check failed');
+  }
+  // Buffer-to-string by default replaces malformed UTF-8; use strict decoding.
+  new TextDecoder('utf-8', {fatal:true}).decode(raw);
+  return raw;
+}
+
 function buildResearchIndex(inputDir, options = {}) {
   const inputs = {};
   const publicationFile=['publication_inputs.json','static/publication_inputs.json'].map(name=>path.join(inputDir,name)).find(name=>fs.existsSync(name));
@@ -17,15 +39,26 @@ function buildResearchIndex(inputDir, options = {}) {
     const expected=row.status==='selected_input' ? row.sha256 : row.fallback_artifacts?.[destination]?.sha256;
     const projection=row.projections?.[destination];
     const matchesDirect=expected===sha256;
-    const matchesProjection=row.status==='selected_input' && projection?.source_sha256===expected && projection?.sha256===sha256 && projection?.transform==='intel-article-body-prefix-2000-v1';
+    const prefixTransform=projection?.transform === 'intel-article-body-prefix-2000-v1'
+      || (name === 'intel_articles' && projection?.transform === 'intel-article-body-prefix-0-v1'
+        && projection?.transport === 'gzip-v1' && projection?.body_prefix_chars === 0);
+    const matchesProjection=row.status==='selected_input' && projection?.source_sha256===expected && projection?.sha256===sha256 && prefixTransform;
     if (!matchesDirect && !matchesProjection) return {origin:'unreconciled_artifact',revision_verified:false,upstream_ref:null};
     return {origin:row.origin || (row.status==='selected_input'?'explicit_directory':'retained_local_fallback'),revision_verified:row.revision_verified === true,upstream_ref:row.revision_verified === true ? row.upstream_ref : null};
   }
   function read(name, alternatives = []) {
     const candidates = [name + '.json', 'static/' + name + '.json', ...alternatives];
-    const relative = candidates.find(candidate => fs.existsSync(path.join(inputDir, candidate)));
-    if (!relative) { inputs[name] = {status:'unavailable'}; return null; }
-    const bytes = fs.readFileSync(path.join(inputDir, relative));
+    let relative = candidates.find(candidate => fs.existsSync(path.join(inputDir, candidate)));
+    let bytes;
+    // The presence of a transport manifest commits the build to the current
+    // compressed publication. Do not silently use an older plain fallback.
+    if (name === 'intel_articles' && fs.existsSync(path.join(inputDir, 'intel_articles.metadata.json'))) {
+      relative = 'intel_articles.json.gzip';
+      bytes = readCompressedPagesJSON(inputDir, relative, 'intel_articles.metadata.json');
+    } else {
+      if (!relative) { inputs[name] = {status:'unavailable'}; return null; }
+      bytes = fs.readFileSync(path.join(inputDir, relative));
+    }
     try {
       let value = JSON.parse(bytes);
       if (value && value.data !== undefined) value = value.data;

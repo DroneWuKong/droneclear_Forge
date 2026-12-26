@@ -2,6 +2,8 @@ import {decodeKVJSON, KV_JSON_LIMITS} from './kv-json-transport.mjs';
 
 export const RESEARCH_GZIP_PATH = '/research_index.json.gzip';
 const METADATA_PATH = '/research_index.metadata.json';
+export const ARTICLE_GZIP_PATH = '/intel_articles.json.gzip';
+const ARTICLE_METADATA_PATH = '/intel_articles.metadata.json';
 
 async function boundedBytes(response, limit) {
   const declared = response.headers.get('Content-Length');
@@ -31,7 +33,7 @@ async function boundedBytes(response, limit) {
   return bytes;
 }
 
-export async function readResearchStaticJSON(assets, requestUrl) {
+async function readPagesStaticJSON(assets, requestUrl, gzipPath, metadataPath) {
   if (!assets) return null;
   const fetchAsset = async path => {
     const url = new URL(requestUrl);
@@ -40,7 +42,7 @@ export async function readResearchStaticJSON(assets, requestUrl) {
     // identity representation to avoid a fetch layer transparently inflating it.
     return assets.fetch(new Request(url, {headers:{'Accept-Encoding':'identity'}}));
   };
-  const metadataResponse = await fetchAsset(METADATA_PATH);
+  const metadataResponse = await fetchAsset(metadataPath);
   if (metadataResponse.status === 404) return null;
   if (!metadataResponse.ok) throw new Error('Research metadata unavailable');
   const metadata = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(await boundedBytes(metadataResponse, 1024)));
@@ -49,7 +51,7 @@ export async function readResearchStaticJSON(assets, requestUrl) {
       || metadata.uncompressed_bytes > KV_JSON_LIMITS.decoded || !/^[a-f0-9]{64}$/.test(metadata.sha256 || '')) {
     throw new Error('Invalid research transport metadata');
   }
-  const response = await fetchAsset(RESEARCH_GZIP_PATH);
+  const response = await fetchAsset(gzipPath);
   if (!response.ok) throw new Error('Research compressed asset unavailable');
   const coding = response.headers.get('Content-Encoding');
   if (coding && coding.toLowerCase() !== 'identity') {
@@ -57,4 +59,12 @@ export async function readResearchStaticJSON(assets, requestUrl) {
     throw new Error('Research gzip asset must use identity HTTP content coding');
   }
   return decodeKVJSON(await boundedBytes(response, KV_JSON_LIMITS.encoded), metadata);
+}
+
+export function readResearchStaticJSON(assets, requestUrl) {
+  return readPagesStaticJSON(assets, requestUrl, RESEARCH_GZIP_PATH, METADATA_PATH);
+}
+
+export function readArticleStaticJSON(assets, requestUrl) {
+  return readPagesStaticJSON(assets, requestUrl, ARTICLE_GZIP_PATH, ARTICLE_METADATA_PATH);
 }

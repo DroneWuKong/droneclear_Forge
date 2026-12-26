@@ -21,6 +21,7 @@ import argparse
 import tempfile
 import base64
 import zipfile
+import gzip
 from datetime import datetime, timezone
 from html import escape as html_escape, unescape as html_unescape
 from html.parser import HTMLParser
@@ -345,6 +346,7 @@ GATED_FROM_BUILD = {
 # upstream article corpus keeps the complete scraped body in Ai-Project; the
 # deployed fallback only needs enough body text for search/detail context.
 DEPLOYED_ARTICLE_BODY_CHARS = 2000
+PAGES_JSON_MAX_DECODED_BYTES = 64 * 1024 * 1024
 
 
 def copy_root_intel_file(src, dst, fname):
@@ -375,36 +377,53 @@ def copy_root_intel_file(src, dst, fname):
 
     body_chars = DEPLOYED_ARTICLE_BODY_CHARS
     deployed = encode_projection(body_chars)
+    compressed = None
     if len(deployed) > PAGES_MAX_ASSET_BYTES:
-        # Corpus growth and multibyte text defeat a fixed character prefix.
-        # Keep every record and every non-body field; shrink only the already
-        # lossy fallback body. The complete corpus remains in Ai-Project.
+        # Preserve metadata and the existing bounded body projection. If even
+        # metadata alone exceeds the plain asset limit, use the same bounded,
+        # checksummed gzip transport already used by the Pages research index.
         deployed = encode_projection(0)
-        if len(deployed) > PAGES_MAX_ASSET_BYTES:
-            raise ValueError(
-                'Intel article metadata alone exceeds the Cloudflare Pages '
-                f'25 MiB asset limit ({len(deployed)} bytes); shard the corpus '
-                'rather than dropping records or provenance'
-            )
         body_chars = 0
-        low, high = 1, DEPLOYED_ARTICLE_BODY_CHARS - 1
-        while low <= high:
-            candidate_chars = (low + high) // 2
-            candidate = encode_projection(candidate_chars)
-            if len(candidate) <= PAGES_MAX_ASSET_BYTES:
-                body_chars, deployed = candidate_chars, candidate
-                low = candidate_chars + 1
-            else:
-                high = candidate_chars - 1
+        if len(deployed) > PAGES_MAX_ASSET_BYTES:
+            if len(deployed) > PAGES_JSON_MAX_DECODED_BYTES:
+                raise ValueError('Intel article metadata alone exceeds the decoded transport limit')
+            compressed = gzip.compress(deployed, compresslevel=6, mtime=0)
+            if len(compressed) > PAGES_MAX_ASSET_BYTES:
+                raise ValueError('Intel article metadata alone exceeds the compressed Pages asset limit')
+        else:
+            low, high = 1, DEPLOYED_ARTICLE_BODY_CHARS - 1
+            while low <= high:
+                candidate_chars = (low + high) // 2
+                candidate = encode_projection(candidate_chars)
+                if len(candidate) <= PAGES_MAX_ASSET_BYTES:
+                    body_chars, deployed = candidate_chars, candidate
+                    low = candidate_chars + 1
+                else:
+                    high = candidate_chars - 1
 
-    # Check actual encoded bytes before replacing the destination. Never
-    # silently drop articles or weaken the final whole-build asset check.
-    Path(dst).write_bytes(deployed)
+    # Keep the existing plain format when possible; a compressed publication
+    # never leaves a legacy plain copy that can supersede the current transport.
+    target = Path(dst)
+    gzip_path = target.with_name(target.name + '.gzip')
+    metadata_path = target.with_suffix('.metadata.json')
+    digest = hashlib.sha256(deployed).hexdigest()
+    if compressed is not None:
+        metadata = {'schema': 'kv-json-gzip-v1', 'encoding': 'gzip',
+                    'uncompressed_bytes': len(deployed), 'sha256': digest}
+        metadata_bytes = json.dumps(metadata, separators=(',', ':')).encode('utf-8')
+        if len(metadata_bytes) > PAGES_MAX_ASSET_BYTES:
+            raise ValueError('Intel article metadata alone exceeds the Pages transport manifest limit')
+        gzip_path.write_bytes(compressed)
+        metadata_path.write_bytes(metadata_bytes)
+        target.unlink(missing_ok=True)
+    else:
+        target.write_bytes(deployed)
+        gzip_path.unlink(missing_ok=True)
+        metadata_path.unlink(missing_ok=True)
     # Keep the original publication hash and the deterministic Pages projection
     # connected. The compacted JSON cannot have the same hash as the input.
     manifest_path = os.path.join(os.path.dirname(dst), 'publication_inputs.json')
     if os.path.isfile(manifest_path):
-        import hashlib
         with open(manifest_path, encoding='utf-8') as handle:
             manifest = json.load(handle)
         for input_row in manifest.get('inputs', {}).values():
@@ -414,11 +433,12 @@ def copy_root_intel_file(src, dst, fname):
             if input_row.get('sha256') == source_sha and input_row.get('revision_verified') is True:
                 input_row.setdefault('projections', {})[fname] = {
                     'source_sha256': source_sha,
-                    'sha256': hashlib.sha256(Path(dst).read_bytes()).hexdigest(),
+                    'sha256': digest,
                     'transform': f'intel-article-body-prefix-{body_chars}-v1',
                     'body_prefix_chars': body_chars,
                     'article_count': len(articles),
                     'bytes': len(deployed),
+                    **({'transport': 'gzip-v1', 'stored_bytes': len(compressed)} if compressed is not None else {}),
                 }
                 with open(manifest_path, 'w', encoding='utf-8') as handle:
                     json.dump(manifest, handle, sort_keys=True, separators=(',', ':'))

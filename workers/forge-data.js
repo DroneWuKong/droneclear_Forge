@@ -2,7 +2,7 @@ import freshnessPolicy from '../forge-source/data-freshness.js';
 import { timingSafeEqual } from './_auth.js';
 import { projectDataset } from './forge-data-projections.mjs';
 import { readKVJSON } from './kv-json-transport.mjs';
-import { readResearchStaticJSON, RESEARCH_GZIP_PATH } from './research-static-transport.mjs';
+import { readResearchStaticJSON, RESEARCH_GZIP_PATH, readArticleStaticJSON, ARTICLE_GZIP_PATH } from './research-static-transport.mjs';
 import {
   loadActiveRetrievalPolicy, recordRetrievalServingReceipt,
 } from './retrieval-policy.mjs';
@@ -444,12 +444,13 @@ export default {
         rejected = resp({error: `Dataset ${type} failed transport integrity checks`, type, source: 'kv'}, 503, {'X-Data-Source': 'kv'});
       } else failures.push('kv:unavailable');
     }
-    if (loadType === 'research_index') {
-      const source = `static:${RESEARCH_GZIP_PATH}`;
+    if (loadType === 'research_index' || loadType === 'intel_articles') {
+      const isArticle = loadType === 'intel_articles';
+      const source = `static:${isArticle ? ARTICLE_GZIP_PATH : RESEARCH_GZIP_PATH}`;
       try {
         // A published transport manifest identifies the current index. Cached
         // legacy JSON can coexist after deployment and must not supersede it.
-        const raw = await readResearchStaticJSON(env.ASSETS, request.url);
+        const raw = await (isArticle ? readArticleStaticJSON : readResearchStaticJSON)(env.ASSETS, request.url);
         if (raw !== null) {
           const result = await candidate(raw, source);
           return result || rejected;

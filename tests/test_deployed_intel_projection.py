@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import hashlib
+import gzip
 
 
 spec = importlib.util.spec_from_file_location(
@@ -89,13 +90,70 @@ class DeployedIntelProjectionTests(unittest.TestCase):
                 build.copy_root_intel_file(source, output, 'intel_articles.json')
             self.assertEqual(output.read_bytes(), first)
 
+    def test_oversized_metadata_uses_verified_compressed_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, output = Path(tmp) / 'source.json', Path(tmp) / 'intel_articles.json'
+            articles = [{'aid': str(i), 'summary': 'synthetic metadata ' * 400,
+                         'body_text': 'body'} for i in range(10)]
+            source.write_text(json.dumps(articles), encoding='utf-8')
+            original = source.read_bytes()
+            sha = hashlib.sha256(original).hexdigest()
+            manifest_path = Path(tmp) / 'publication_inputs.json'
+            manifest_path.write_text(json.dumps({'inputs': {'intel-db/articles.json': {
+                'destinations': ['intel_articles.json'], 'sha256': sha,
+                'revision_verified': True, 'upstream_ref': 'a' * 40}}}))
+            output.write_bytes(b'old snapshot')
+            with patch.object(build, 'PAGES_MAX_ASSET_BYTES', 2048):
+                build.copy_root_intel_file(source, output, 'intel_articles.json')
+                compressed = Path(str(output) + '.gzip').read_bytes()
+                metadata = json.loads(output.with_suffix('.metadata.json').read_text())
+                self.assertFalse(output.exists())
+                self.assertLessEqual(len(compressed), 2048)
+                self.assertLessEqual(output.with_suffix('.metadata.json').stat().st_size, 2048)
+                raw = gzip.decompress(compressed)
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), metadata['sha256'])
+                self.assertEqual(len(raw), metadata['uncompressed_bytes'])
+                self.assertGreater(len(raw), 2048)
+                self.assertEqual(json.loads(raw), [
+                    {**row, 'body_text': '', 'body_text_truncated': True} for row in articles])
+                build.copy_root_intel_file(source, output, 'intel_articles.json')
+                self.assertEqual(Path(str(output) + '.gzip').read_bytes(), compressed)
+                self.assertEqual(source.read_bytes(), original)
+                projection = json.loads(manifest_path.read_text())['inputs']['intel-db/articles.json']['projections']['intel_articles.json']
+                self.assertEqual(projection['sha256'], metadata['sha256'])
+                self.assertEqual(projection['source_sha256'], sha)
+                self.assertEqual(projection['transport'], 'gzip-v1')
+            # Once a normal-sized publication is produced, remove the older
+            # transport files so they cannot shadow the new plain asset.
+            build.copy_root_intel_file(source, output, 'intel_articles.json')
+            self.assertTrue(output.exists())
+            self.assertFalse(Path(str(output) + '.gzip').exists())
+            self.assertFalse(output.with_suffix('.metadata.json').exists())
+
+    def test_real_pages_limit_with_synthetic_utf8_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / 'source.json'
+            outdir = root / 'out'
+            outdir.mkdir()
+            output = outdir / 'intel_articles.json'
+            articles = [{'aid': str(i), 'summary': 'é' * 1000} for i in range(14000)]
+            source.write_text(json.dumps(articles, ensure_ascii=False), encoding='utf-8')
+            build.copy_root_intel_file(source, output, 'intel_articles.json')
+            metadata = json.loads(output.with_suffix('.metadata.json').read_text())
+            self.assertGreater(metadata['uncompressed_bytes'], build.PAGES_MAX_ASSET_BYTES)
+            build.validate_pages_asset_sizes(outdir)
+            raw = gzip.decompress(Path(str(output) + '.gzip').read_bytes())
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), metadata['sha256'])
+            self.assertEqual(json.loads(raw), articles)
+
     def test_oversized_metadata_fails_without_overwriting_existing_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, output = Path(tmp) / 'source.json', Path(tmp) / 'output.json'
             source.write_text(json.dumps([{'aid': 'kept', 'summary': 'x' * 1000,
                                           'body_text': 'body'}]), encoding='utf-8')
             output.write_bytes(b'previous')
-            with patch.object(build, 'PAGES_MAX_ASSET_BYTES', 100):
+            with patch.object(build, 'PAGES_MAX_ASSET_BYTES', 100), patch.object(build, 'PAGES_JSON_MAX_DECODED_BYTES', 100):
                 with self.assertRaisesRegex(ValueError, 'metadata alone'):
                     build.copy_root_intel_file(source, output, 'intel_articles.json')
             self.assertEqual(output.read_bytes(), b'previous')

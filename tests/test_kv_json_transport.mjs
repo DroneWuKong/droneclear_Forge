@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
 import {decodeKVJSON, readKVJSON, KV_JSON_LIMITS} from '../workers/kv-json-transport.mjs';
 import worker from '../workers/forge-data.js';
+import {onRequestGet, onRequestHead} from '../functions/intel_articles.json.js';
 
 const bytes = value => Buffer.from(value, 'utf8');
 function encoded(raw) {
@@ -69,7 +70,7 @@ test('transport corruption fails closed, with existing static fallback explicitl
   const env={PIE_OUTPUTS:{getWithMetadata:async()=>bad}};
   const failed=await worker.fetch(request(''),env);assert.equal(failed.status,503);
   assert.match((await failed.json()).error,/transport integrity/);
-  const fallback=await worker.fetch(request(''),{...env,ASSETS:{fetch:async()=>new Response('[{"aid":"fallback"}]')}});
+  const fallback=await worker.fetch(request(''),{...env,ASSETS:{fetch:async req=>new URL(req.url).pathname.endsWith('.metadata.json') ? new Response('Not found',{status:404}) : new Response('[{"aid":"fallback"}]')}});
   assert.equal(fallback.status,200);assert.equal(fallback.headers.get('X-Data-Fallback'),'kv:503');
   assert.equal((await fallback.json()).source,'static:/intel_articles.json');
 });
@@ -86,4 +87,31 @@ test('bulk responses stream the checked JSON and preserve Unicode across chunk b
   env.PIE_OUTPUTS.getWithMetadata = async () => encoded('[1,');
   const invalid = await worker.fetch(request(''), env);
   assert.notEqual(invalid.status, 200);
+});
+
+test('Pages compressed fallback retains bytes and the existing public route', async()=>{
+  const raw='[{"aid":"synthetic","title":"Résumé"},{"aid":"synthetic","title":"Résumé"}]';
+  const packed=encoded(raw);
+  const paths=[];
+  const assets={fetch:async req=>{
+    const route=new URL(req.url).pathname; paths.push(route);
+    if(route==='/intel_articles.metadata.json') return Response.json(packed.metadata);
+    if(route==='/intel_articles.json.gzip') return new Response(packed.value);
+    return new Response('Unexpected legacy path', {status:500});
+  }};
+  const result=await worker.fetch(request(''),{ASSETS:assets});
+  assert.equal(result.status,200);
+  assert.deepEqual((await result.json()).data,JSON.parse(raw));
+  assert.equal(result.headers.get('X-Data-Source'),'static:/intel_articles.json.gzip');
+  const context={request:new Request('https://site.test/intel_articles.json'),env:{ASSETS:assets},next:()=>assert.fail('current publication must win')};
+  const direct=await onRequestGet(context);
+  assert.equal(direct.status,200); assert.equal(await direct.text(),raw);
+  const head=await onRequestHead(context);
+  assert.equal(head.status,200); assert.equal(await head.text(),'');
+  assert.ok(paths.every(p=>p.endsWith('.metadata.json') || p.endsWith('.gzip')));
+  packed.metadata.sha256='0'.repeat(64);
+  assert.equal((await worker.fetch(request(''),{ASSETS:assets})).status,503);
+  assert.equal((await onRequestGet(context)).status,503);
+  const missing={...context,env:{ASSETS:{fetch:async()=>new Response(null,{status:404})}},next:async()=>new Response('legacy')};
+  assert.equal(await (await onRequestGet(missing)).text(),'legacy');
 });
