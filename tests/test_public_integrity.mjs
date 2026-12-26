@@ -74,3 +74,35 @@ test('daily totals respect filters before pagination and preserve global denomin
   const none=projectDaily(rows,new URLSearchParams('q=absent'));
   assert.equal(none.total,0); assert.equal(none.filtered_counts.changed,0);
 });
+
+test('reviewed evidence is conditional on identity and the exact conflicting pair',()=>{
+  const {parts}=JSON.parse(readFileSync(new URL('../tools/reviewed_catalog.json',import.meta.url)));
+  assert.equal(Object.keys(parts).length,82);
+  let weights=0, offers=0;
+  for(const [pid,r] of Object.entries(parts)) {
+    const [weight_g,nested]=r.prior_weight_g;
+    const [price_usd,approx_price]=r.prior_price_usd||[];
+    const part={pid,name:r.name,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
+    const apply=p=>catalog.prepare({components:{test:[p]}});
+    const changed=structuredClone(part);
+    changed.name+=' revised';
+    apply(changed);
+    assert.equal(changed.catalog_review,undefined);
+    const fresh=structuredClone(part);
+    fresh.weight_g=999;
+    apply(fresh);
+    assert.equal(fresh.catalog_review?.weight_g,undefined);
+    apply(part);
+    assert.deepEqual(part.catalog_review.weight_g.prior,r.prior_weight_g);
+    assert.equal(part.weight_g,r.weight_g);
+    assert.equal(part.schema_data.weight_g,r.weight_g);
+    assert.equal(Boolean(part.catalog_conflicts?.weight_g),r.weight_g===null);
+    if (r.weight_g) weights++;
+    if (r.prior_price_usd) {
+      assert.equal(part.price_usd,r.price_usd);
+      assert.equal(part.approx_price,r.price_usd);
+      if(r.price_usd) offers++;
+    }
+  }
+  assert.deepEqual([weights,offers],[75,5]);
+});

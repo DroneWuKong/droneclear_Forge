@@ -147,6 +147,33 @@ try {
       [patterns+'/miner-health/',0],[patterns+'/forecast-accountability/',0]]) {
     await go(url);await page.waitForLoadState('load');checkDownloads(expected);
   }
+  await go(forge+'/browse/');
+  await page.fill('#global-search-input','CAM-1001');
+  await page.locator('.browse-item-name').first().click();
+  assert.match(await text('#detail-content'),/Camera without cable/);
+  assert.match(await text('#detail-content'),/11\.8/);
+  assert.match(await text('#detail-content'),/Source checked 2026-12-26/);
+  console.log('PASS reviewed mass and source on Forge');
+  for(const url of [forge+'/platforms/',patterns+'/patterns-home/']) {
+    await page.setViewportSize({width:390,height:844});
+    await go(url);
+    const panel=page.locator('#official-records');
+    await panel.locator('summary').click();
+    await panel.locator('li a').first().waitFor();
+    assert.equal(await panel.locator('li').count(),8);
+    await panel.getByRole('button',{name:'Next',exact:true}).click();
+    assert.match(await panel.innerText(),/Showing 9/);
+    await panel.locator('select').selectOption('NTSB');
+    assert.match(await panel.locator('ol').innerText(),/event date/);
+    await panel.locator('input').fill('NoSuchTopicExample');
+    assert.match(await panel.innerText(),/No matching records/);
+    await panel.locator('input').fill('');
+    await panel.locator('select').selectOption('Federal Register');
+    assert.match(await panel.locator('li a').first().getAttribute('href'),/^https:\/\/www\.federalregister\.gov\/d\//);
+    assert.ok(await panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1));
+    assert.equal(await panel.locator('a[href*="uasdoc.faa.gov"]').count(),1);
+  }
+  console.log('PASS mobile official source selection, pagination, search and links on both sites');
   assert.deepEqual(errors,[]);
   console.log('PASS catalog request budgets and no browser exceptions');
 } finally {await browser.close();}

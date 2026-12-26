@@ -1,0 +1,42 @@
+name: Refresh official records
+on:
+  schedule:
+    - cron: "25 7 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: forge-master-writers
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the aviation database reader
+        run: sudo apt-get update -qq && sudo apt-get install -y mdbtools
+      - name: Collect public samples and validate output
+        run: |
+          python tools/official_records.py
+          python -m unittest discover -s tests -p test_official_records.py -v
+      - name: Stage only the tested snapshot for the next site build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add forge-source/official_records.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Refresh official UAS records'
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:master

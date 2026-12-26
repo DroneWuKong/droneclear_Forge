@@ -25,6 +25,34 @@ function screen(row) {
   if (flag == null) delete row.ndaa_note;
 }
 
+const reviews = require('./reviewed_catalog.json');
+
+// Source observations only resolve the exact conflict that was reviewed.
+// A changed identity, pair of values or upstream correction wins on the next build.
+function applyReview(p) {
+  const r = reviews.parts[p.pid];
+  if (!r || r.name !== p.name || !p.catalog_conflicts) return;
+  const evidence = {reviewed_on:reviews.reviewed_on};
+  for (const field of ['weight_g','price_usd']) {
+    const prior = r['prior_'+field];
+    if (!prior || JSON.stringify(prior) !== JSON.stringify(p.catalog_conflicts[field])) continue;
+    const mass = field === 'weight_g';
+    const url = mass ? r.source : r.offer_source;
+    const amount = r[field];
+    if (!/^https:\/\//.test(url) || (amount !== null && (!Number.isFinite(amount) || amount <= 0))) {
+      throw Error('Invalid reviewed evidence for '+p.pid);
+    }
+    evidence[field] = {prior, source:url, note:mass ? r.basis : r.price_note || 'Historical listed offer in USD'};
+    if (amount == null) continue;
+    p[field] = amount;
+    if (mass) (p.schema_data ??= {}).weight_g = amount;
+    else p.approx_price = amount;
+    delete p.catalog_conflicts[field];
+  }
+  if (!Object.keys(p.catalog_conflicts).length) delete p.catalog_conflicts;
+  if (evidence.weight_g || evidence.price_usd) p.catalog_review = evidence;
+}
+
 function prepare(db) {
   const ids = new Set();
   const components = db.components;
@@ -51,6 +79,7 @@ function prepare(db) {
           typeof p.name !== 'string' || !p.name.trim()) throw Error('Invalid or duplicate part in '+category+': '+p?.pid);
       ids.add(p.pid);
       values.normalize(p);
+      applyReview(p);
       screen(p);
       if (p.catalog_conflicts?.price_usd) prices++;
       if (p.catalog_conflicts?.weight_g) weights++;
