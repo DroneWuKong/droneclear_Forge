@@ -78,6 +78,13 @@ try {
   await page.press('[data-quantity]','Tab');
   assert.match(await text('#bom-rows'),/Weight conflict/);
   assert.equal(await text('#bom-weight'),'—');
+  const [exported] = await Promise.all([page.waitForEvent('download'),page.click('#btn-export')]);
+  const csv = fs.readFileSync(await exported.path(),'utf8');
+  assert.match(csv,/Weight conflict/);
+  assert.match(csv,/part weights excluded/);
+  await page.click('#drawer-close');
+  assert.ok(await page.isVisible('#uas-analytics-consent') || await page.isVisible('#uas-analytics-choices') ||
+    !await page.locator('#uas-analytics-consent').count());
   assert.ok(!new URL(page.url()).searchParams.has('b'));
   await page.reload();
   await page.waitForFunction(()=>document.querySelector('[data-quantity]')?.value==='4');
