@@ -34,7 +34,7 @@ function identifyProduct(part, record) {
     ...(reference && {reference}), ...(board && {board})
   };
   // A few imported child SKUs carry the parent bundle's description.
-  if (drop_template && /^(?:Get HD footage and more with the Caddx Vista Special Combo!|The Lumenier ZIP 2407 (?:1700|1750|2550)kv Motor\.|FPV camera by Foxeer\. sensor\. ° FOV\.$)/.test(part.description))
+  if (drop_template && /^(?:Motor by (?:BrotherHobby|RCINPOWER|Tiger Motors)\. mm x mm stator\.\.$|The TBS Stardust SB5 Race edition takes frame engineering|Get HD footage and more with the Caddx Vista Special Combo!|The Lumenier ZIP 2407 (?:1700|1750|2550)kv Motor\.|FPV camera by Foxeer\. sensor\. ° FOV\.$)/.test(part.description))
     delete part.description;
   return true;
 }

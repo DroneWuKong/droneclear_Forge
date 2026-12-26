@@ -210,3 +210,58 @@ test('a different gyro, vendor, part number or GTIN prevents reuse of a reviewed
   assert.equal(limit.weight_g,null);
   assert.equal(limit.catalog_sample_mass,undefined);
 });
+
+test('repeated retailer SKUs retain both saved IDs and use one reviewed offer', () => {
+  const originals = () => ['ANT-1022','VTX-1016','FC-1369','RCV-1139'].map((id,i)=>{
+    const price_usd = [17,89.99,35,18][i];
+    return input(id,{price_usd,approx_price:price_usd});
+  });
+  const items = staged(...originals());
+  assert.deepEqual(items.map(p=>p.price_usd),[89.99,89.99,null,null]);
+  for (const [i,p] of items.entries()) {
+    assert.equal(p.catalog_same_product.pid,items[i^1].pid);
+    assert.equal(p.approx_price,p.price_usd);
+    assert.equal(values.price(p).amount,p.price_usd);
+    assert.equal(p.weight_g,null);
+    assert.match(p.catalog_review.price_usd.source,/^https:\/\/www\.getfpv\.com\//);
+  }
+  const snapshot=structuredClone(items);
+  assert.deepEqual(staged(...items),snapshot);
+  for (const change of [{sku:'other'},{manufacturer:'other'},{gtin:'different'},
+      {price_usd:99,approx_price:99},{live_price:{source:'getfpv',available:false}}]) {
+    const [a,b] = originals();
+    Object.assign(b,change);
+    staged(a,b);
+    assert.equal(a.price_usd,17);
+    assert.equal(a.catalog_review.price_usd,undefined);
+  }
+  for (const [price_usd,approx_price] of [[50,50],[50,139.99]]) {
+    const [a,b] = originals();
+    Object.assign(b,{price_usd,approx_price});
+    staged(a,b);
+    assert.equal(a.price_usd,89.99);
+    assert.equal(b.price_usd,89.99);
+    if (price_usd !== approx_price) assert.deepEqual(b.catalog_review.price_usd.prior,[50,139.99]);
+  }
+  const [only] = staged(originals()[2]);
+  assert.equal(only.price_usd,35);
+  assert.equal(only.catalog_same_product,undefined);
+});
+
+test('radio profiles and software stay distinct from the selected physical assembly', () => {
+  const [ep,jumper,geprc,generic,integrated,software,hermes,...options]=staged(...[
+    'RX-MAFIA-HAPPYMOD-ep-dual','RX-MAFIA-JUMPER-nano','RX-MAFIA-GEPRC-geprc-dual',
+    'RX-MAFIA-DIY-ttgov1','RX-MAFIA-HAPPYMOD-aio','MESH-1018','RX-MAFIA-HGLRC-hermes'
+  ].map(id=>input(id)));
+  assert.deepEqual([ep,jumper,geprc].map(values.weight),[1,1.2,1.2]);
+  assert.match(values.weightNote(generic),/physical board/);
+  assert.match(values.weightNote(integrated),/host assembly/);
+  assert.match(values.weightNote(software),/host hardware/);
+  assert.match(values.weightNote(hermes),/configuration/);
+  assert.deepEqual(options.map(values.weight),[0.8,0.9]);
+  const rows=values.rows([generic,integrated,software,hermes],[generic,integrated,software,hermes]);
+  assert.equal(values.totals(rows).unknownWeights,4);
+  assert.match(values.csv(rows),/host assembly/);
+  assert.equal(staged(input(geprc.pid,{platform:'esp32-c3'}))[0].weight_g,null);
+  assert.equal(staged(input('MTR-1174',{kv:2450}))[0].weight_g,null);
+});

@@ -61,6 +61,12 @@ const reconciliation = require('./catalog_reconciliation.json');
 // One decision per field. Refuse stale observations independently, so a new
 // offer cannot invalidate an unrelated weight correction (or vice versa).
 const stalePhrases = new Map([
+  ['COMP-0007', ' Approximately 25g module weight.'],
+  ['SENS-0001', ' 447g,'],
+  ['SENS-0004', ' at 1.55 kg'],
+  ['SENS-0005', ' at 2 kg'],
+  ['TCAM-0012', ' at only 300g'],
+  ['TCAM-0013', ' at 5+ kg'],
   ['SENS-0023', ' 290g.'],
   ['MESH-5004', ' 4oz/110g core PCB.'],
   ['SENS-0012', ' at approximately 50g'],
@@ -156,8 +162,50 @@ function reconcileMirror(p) {
   if (Array.isArray(p.links)) p.links = p.links.map(link=>link === listing ? source : link);
 }
 
+// Single retail products imported under two categories. Preserve both IDs so
+// model relations and saved builds continue to resolve.
+const repeatedOffers = [
+  {
+    sku:'21882', gtin:'608597254365', ids:['ANT-1022','VTX-1016'], observations:[[17,89.99],[17,50]], price:89.99,
+    source:'https://www.getfpv.com/fpv/video-transmitters/5-8ghz/truerc-x-air-5-8ghz-mk-ii-antenna-stubby-combo-for-hdzero-vrx4-rhcp.html',
+    note:'Listed USD price for the complete RHCP combo. Confirm availability before purchase.'
+  },
+  {
+    sku:'6837', ids:['FC-1369','RCV-1139'], observations:[[35,18]], price:null,
+    source:'https://www.getfpv.com/oversky',
+    note:'FrSky board out of stock at review. The $4.99 sale and $19.99 list prices are excluded from totals.'
+  }
+];
+
+function reconcileOffers(index) {
+  for (const {sku,gtin,ids,observations,price,source,note} of repeatedOffers) {
+    const pair = ids.map(id=>index.get(id));
+    if (!pair.every(p=>p?.catalog_identifiers?.sku === sku &&
+        p.catalog_identifiers.gtin === gtin &&
+        p.catalog_identifiers.listing === pair[0].catalog_identifiers.listing &&
+        p.name.trim() === pair[0].name.trim() && p.manufacturer === pair[0].manufacturer)) continue;
+    pair.forEach((p,i)=>{ p.catalog_same_product = {pid:ids[1-i]}; });
+    // Offline and production feeds differ. Production already has a reviewed
+    // price on VTX-1016. Preserve its evidence, including the older conflicts.
+    const prior = observations.find(row=>pair.every((p,i)=>
+      p.price_usd === row[i] && p.approx_price === row[i]));
+    if (!prior || pair.some(p=>p.catalog_conflicts?.price_usd ||
+        (p.catalog_review?.price_usd && (p.catalog_review.price_usd.status !== 'supported' ||
+          p.price_usd !== price)) ||
+        (p.live_price && (price === null || p.live_price.source !== 'getfpv' ||
+          p.live_price.available !== true || p.live_price.in_stock !== true ||
+          p.live_price.unit_price_usd !== price)))) continue;
+    for (const p of pair) {
+      if (p.catalog_review.price_usd) continue;
+      p.price_usd = p.approx_price = price;
+      p.catalog_review.price_usd = {prior, source, note, reviewed_on:reconciliation.reviewed_on,
+        status:price === null ? 'no_offer' : 'supported'};
+    }
+  }
+}
+
 function prepare(db) {
-  const ids = new Set();
+  const ids = new Map();
   const components = db.components;
   // This upstream list is a directory of manufacturers, never a component category.
   if (components.uas_nexus_syndicate?.every(p => p.id && !p.pid && p.type?.includes('manufacturer'))) {
@@ -181,7 +229,7 @@ function prepare(db) {
     for (const p of items) {
       if (typeof p?.pid !== 'string' || !p.pid.trim() || ids.has(p.pid) ||
           typeof p.name !== 'string' || !p.name.trim()) throw Error('Invalid or duplicate part in '+category+': '+p?.pid);
-      ids.add(p.pid);
+      ids.set(p.pid,p);
       values.normalize(p);
       applyReview(p);
       reconcile(p, additions);
@@ -195,11 +243,12 @@ function prepare(db) {
       for (const child of configurations(parent, entry, reconciliation.reviewed_on, category)) {
         if (ids.has(child.pid)) throw Error('Duplicate variant ID '+child.pid);
         screen(child);
-        ids.add(child.pid);
+        ids.set(child.pid,child);
         items.push(child);
       }
     }
   }
+  reconcileOffers(ids);
   for (const pid of required) if (!ids.has(pid)) throw Error('Unresolved model component '+pid);
   for (const m of [...models,...(db.industry?.platforms || [])]) screen(m);
   return {parts:ids.size, prices, weights};
