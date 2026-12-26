@@ -563,3 +563,28 @@ test('board revisions, exact frame layouts and pack connectors guard reviewed un
     assert.deepEqual(unmatched.catalog_conflicts.weight_g,parts[pack.pid].weight_g.prior);
   }
 });
+
+test('Mamba 128K decisions require the reviewed firmware, footprint and exact current rating', () => {
+  for (const pid of ['ESC-1049','ESC-1050','ESC-1051']) {
+    const [board]=staged(input(pid));
+    const record=parts[pid].weight_g;
+    assert.equal(board.catalog_identifiers.sku,parts[pid].identifiers.sku);
+    assert.deepEqual(board.catalog_review.weight_g.prior,record.prior);
+    if (pid==='ESC-1051') {
+      assert.deepEqual(board.catalog_conflicts.weight_g,record.prior);
+      assert.equal(values.weight(board),null);
+      assert.equal(values.totals(values.rows([{pid}],[board])).unknownWeights,1);
+    } else {
+      assert.equal(values.weight(board),15);
+      assert.match(values.weightNote(board),/accessory leads/);
+      assert.equal(board.schema_data.weight_g,15);
+    }
+    for (const variant of [{continuous_current_a:60},{esc_firmware:'AM32'},
+        {mounting_pattern_mm:20},{mounting_hole_size:'M2'},{cell_count_max:8}]) {
+      const [other]=staged(input(pid,variant));
+      assert.equal(other.weight_g,null);
+      assert.deepEqual(other.catalog_conflicts.weight_g,record.prior);
+      assert.equal(other.catalog_review?.weight_g,undefined);
+    }
+  }
+});
