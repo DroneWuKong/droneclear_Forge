@@ -9,7 +9,9 @@ function validGtin(code) {
 // Fields allowed in the reviewed corrections. A rectangular mount or a
 // carrier interface cannot be represented by the square-spacing field.
 const corrections = {
-  frequency_ghz: [5.8],
+  frequency_ghz: [0.868,5.8],
+  gain_dbi: [5.4],
+  antenna_type: ['directional'],
   hub_type: ['standard'],
   cell_count_min: [1,3],
   imu: ['MPU6500'],

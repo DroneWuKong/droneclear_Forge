@@ -343,3 +343,37 @@ test('measured cell, carrier, module length and controller revision determine in
     }
   }
 });
+
+test('catalog differentiates single props, hand, material, fitted hubs and antenna revisions', () => {
+  const [left,right,glass,orange,two,...more]=staged(
+    input('PRP-1294'),input('PRP-1295'),input('PRP-1310'),
+    input('PRP-1386',{tags:['4in','t-mount','2-blade'],compatibility:{hub_type:'T-mount'}}),
+    input('PRP-1340'),input('ANT-1030'),input('ANT-1258'),input('ANT-1259')
+  );
+  assert.deepEqual([left,right,glass,orange,two].map(values.weight),[5.82,5.82,4.7,1.6,4.1]);
+  assert.match(left.catalog_review.weight_g.source,/2ccw-blue/);
+  assert.match(right.catalog_review.weight_g.source,/2cw-blue/);
+  assert.equal(orange.hub_type,'standard');
+  assert.equal(orange.compatibility.hub_type,'standard');
+  assert.ok(!orange.tags.includes('t-mount'));
+  const records=[left,right,glass,orange,two,...more];
+  const rows=values.rows([{pid:left.pid,qty:2},{pid:right.pid,qty:2}],records);
+  assert.equal(values.totals(rows).weight,4*5.82);
+  assert.match(values.csv(rows),/Per propeller/);
+  const find=id=>records.find(p=>p.pid===id);
+  assert.equal(find('ANT-1030').weight_g,null);
+  assert.deepEqual(find('ANT-1030').variant_ids.map(id=>find(id).weight_g),[8.4,10.6,11.9]);
+  assert.equal(find('ANT-1258').weight_g,24);
+  assert.equal(find('ANT-1259').weight_g,null);
+  for (const key of ['ANT-1258','ANT-1259']) {
+    assert.equal(find(key).frequency_ghz,.868);
+    assert.equal(find(key).gain_dbi,5.4);
+    assert.equal(find(key).antenna_type,'directional');
+  }
+  for (const drift of [{connector:'U.FL'},{sku:'REPLACEMENT'},{frequency_ghz:2.4},{schema_data:{gain_dbi:3,weight_g:15}}]) {
+    const [part]=staged(input('ANT-1258',drift));
+    assert.equal(part.weight_g,null);
+    assert.equal(part.antenna_type,'omni');
+  }
+  assert.equal(staged(input('PRP-1423',{blade_count:3}))[0].weight_g,null);
+});
