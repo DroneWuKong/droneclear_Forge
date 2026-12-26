@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {gunzipSync} from 'node:zlib';
-import {randomBytes} from 'node:crypto';
+import {gunzipSync,gzipSync} from 'node:zlib';
+import {randomBytes,createHash} from 'node:crypto';
 import builder from '../tools/build_research_index.cjs';
 import ask from '../forge-source/ask-pie-retrieval.js';
 import worker from '../workers/forge-data.js';
@@ -148,4 +148,34 @@ test('compression never bypasses the existing research freshness gate',async()=>
     assert.equal(response.status,503);
     assert.equal(response.headers.get('X-Data-Freshness'),'stale');
   } finally {fs.rmSync(data.dir,{recursive:true,force:true});}
+});
+
+test('build accepts the same verified JSON from the compressed Pages publication and rejects corruption',()=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pages-transport-'));
+  try {
+    const rows=[{aid:'synthetic',title:'Example record',summary:'Synthetic résumé',url:'https://example.org/a'}];
+    const plain=Buffer.from(JSON.stringify(rows));
+    const hash=createHash('sha256').update(plain).digest('hex');
+    const srcHash='a'.repeat(64);
+    const upstreamRef='b'.repeat(40);
+    const metadata={schema:'kv-json-gzip-v1',encoding:'gzip',uncompressed_bytes:plain.length,sha256:hash};
+    fs.writeFileSync(path.join(dir,'intel_articles.json'),plain);
+    fs.writeFileSync(path.join(dir,'publication_inputs.json'),JSON.stringify({schema_version:1,inputs:{
+      'intel-db/articles.json':{status:'selected_input',revision_verified:true,upstream_ref:upstreamRef,sha256:srcHash,destinations:['intel_articles.json'],
+        projections:{'intel_articles.json':{source_sha256:srcHash,sha256:hash,transform:'intel-article-body-prefix-0-v1',body_prefix_chars:0,transport:'gzip-v1'}}}
+    }}));
+    const options={generatedAt:'2026-01-01T00:00:00Z'};
+    const original=builder.buildResearchIndex(dir,options);
+    fs.writeFileSync(path.join(dir,'intel_articles.json.gzip'),gzipSync(plain));
+    fs.writeFileSync(path.join(dir,'intel_articles.metadata.json'),JSON.stringify(metadata));
+    // A stale plain file must not supersede the attested compressed file.
+    fs.writeFileSync(path.join(dir,'intel_articles.json'),'[]');
+    const result=builder.buildResearchIndex(dir,options);
+    assert.equal(result.meta.inputs.intel_articles.sha256,hash);
+    assert.equal(result.meta.inputs.intel_articles.revision_verified,true);
+    assert.equal(result.meta.inputs.intel_articles.upstream_ref,upstreamRef);
+    assert.deepEqual(result.counts,original.counts);
+    fs.writeFileSync(path.join(dir,'intel_articles.metadata.json'),JSON.stringify({...metadata,sha256:'0'.repeat(64)}));
+    assert.throws(()=>builder.buildResearchIndex(dir,options),/integrity/);
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
