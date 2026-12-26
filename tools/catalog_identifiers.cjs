@@ -19,7 +19,8 @@ const corrections = {
   esc_current_a: [45],
   cell_count_max: [null,1,8],
   mounting_pattern_mm: [null],
-  mounting_hole_size: [null],
+  mounting_hole_size: [null,'M3'],
+  wheelbase_mm: [225,255.4,262.6],
 };
 
 function applyCorrections(part, sku, expected, overrides) {

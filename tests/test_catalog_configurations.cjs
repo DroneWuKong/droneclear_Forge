@@ -533,3 +533,33 @@ test('duplicate assembly rows keep source readings and never overwrite a revised
   assert.match(values.weightNote(video),/heatsink/);
   assert.notEqual(rx.catalog_review.weight_g.source,video.catalog_review.weight_g.source);
 });
+
+test('board revisions, exact frame layouts and pack connectors guard reviewed unit masses', () => {
+  for (const [pid,imu,grams] of [['STK-1021','MPU6000',39.24],['STK-1034','MPU6500',23]]) {
+    const [item]=staged(input(pid,{compatibility:{imu:'ICM42688P',mounting_hole_size:'M2'}}));
+    assert.equal(item.weight_g,grams);
+    assert.equal(item.imu,imu);
+    assert.equal(item.compatibility.imu,imu);
+    assert.equal(item.compatibility.mounting_hole_size,'M3');
+    assert.equal(item.mounting_hole_size,'M3');
+    for (const conflict of [{sku:'revised'},{mounting_pattern_mm:30.5},
+        {compatibility:{imu:'BMI270'}},{schema_data:{weight_g:parts[pid].weight_g.prior[1],mounting_hole_size:'M4'}}]) {
+      const [changed]=staged(input(pid,conflict));
+      assert.equal(changed.weight_g,null);
+      assert.equal(changed.imu,'ICM42688P');
+      assert.equal(changed.mounting_hole_size,'M2');
+    }
+  }
+  for (const [pid,distance,grams] of [['FRM-1045',225,130],['FRM-1427',262.6,186],['FRM-1428',255.4,186]]) {
+    const [part]=staged(input(pid));
+    assert.equal(part.wheelbase_mm,distance);
+    assert.equal(part.weight_g,grams);
+    assert.equal(staged(input(pid,{wheelbase_mm:270}))[0].weight_g,null);
+  }
+  const [pack]=staged(input('BAT-1176'));
+  assert.equal(pack.weight_g,109);
+  for (const delta of [{capacity_mah:900},{cell_count:3},{discharge_rate_c:45},{battery_connector:'XT60'}]) {
+    const [unmatched]=staged(input(pack.pid,delta));
+    assert.deepEqual(unmatched.catalog_conflicts.weight_g,parts[pack.pid].weight_g.prior);
+  }
+});
