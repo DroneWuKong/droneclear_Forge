@@ -615,3 +615,42 @@ test('original Nano module weights exclude antennas and both AIO profiles requir
     assert.equal(changed.catalog_review?.weight_g,undefined);
   }
 });
+
+test('kit layouts and lead lengths stay attached to the selected hardware', () => {
+  const [evoque,f5d,f5x,f6d,f6x] = staged(input('FRM-1044'));
+  assert.equal(values.weight(evoque),null);
+  assert.deepEqual(evoque.catalog_conflicts.weight_g,[75,91]);
+  assert.deepEqual([f5d,f5x,f6d,f6x].map(values.weight),[242,240,256,252]);
+  assert.match(f6d.link,/f6d-v2/);
+  assert.match(f6x.link,/f6x-v2/);
+  const [aos,small,regular,large] = staged(input('FRM-1130'));
+  assert.deepEqual([aos,small,regular,large].map(values.weight),[null,40,115,125]);
+  assert.equal(large.frame_size_in,5.5);
+  assert.match(large.catalog_review.weight_g.note,/hardware/);
+
+  const [lpd,k2000,k2450,k2650] = staged(input('MTR-1009'));
+  assert.deepEqual([lpd,k2000,k2450,k2650].map(values.weight),[null,33.5,33.5,null]);
+  assert.notEqual(k2000.link,k2450.link);
+  assert.equal(k2650.catalog_review.weight_g.status,'no_value');
+  const [motor,k1300,k1700] = staged(input('MTR-1074'));
+  assert.deepEqual([motor,k1300,k1700].map(values.weight),[47.3,47.3,47.3]);
+  assert.deepEqual(motor.catalog_review.weight_g.prior,[65,25]);
+  assert.match(k1700.catalog_review.weight_g.note,/20 cm/);
+});
+
+test('CubeNode ETH module and PACER winding use exact product identifiers', () => {
+  const [module] = staged(input('FC-1006'));
+  assert.equal(module.catalog_identifiers.part_number,'CP-06328');
+  assert.equal(values.weight(module),2.7);
+  assert.match(module.catalog_review.weight_g.note,/module alone/);
+  assert.equal(values.weight(staged(input('FC-1006',{part_number:'CP-06313'}))[0]),null);
+
+  const [single] = staged(input('MTR-1175'));
+  const [family,low,mid,silver] = staged(input('MTR-1171'));
+  assert.deepEqual([single,family,low,mid,silver].map(values.weight),[39,null,36.9,36.7,39]);
+  assert.equal(single.catalog_review.weight_g.source,silver.catalog_review.weight_g.source);
+  assert.equal(single.kv,2450);
+  assert.equal(silver.kv,2450);
+  assert.equal(values.weight(staged(input('MTR-1175',{stator_size:'2207'}))[0]),null);
+  assert.equal(values.weight(staged(input('MTR-1175',{kv:2550}))[0]),null);
+});
