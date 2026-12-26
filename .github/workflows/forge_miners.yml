@@ -118,8 +118,9 @@ jobs:
           print('ALL NORMALIZER IMPORTS VALID')
           "
       - name: Validate orchestrator
-        run: |
-          python3 tools/mining/run_all.py --help || echo "orchestrator --help exited non-zero (scaffold)"
+        run: python3 tools/mining/run_all.py --help
+      - name: Test fail-closed publication guards
+        run: python3 -m unittest -v tests/test_mining_fail_closed.py
 
   # ─── Daily report: auto-generated markdown summary for wake-up review ──
   daily-report:
@@ -211,6 +212,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.SYNC_PAT }}
+          ref: master
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -220,34 +223,27 @@ jobs:
         if: inputs.miner == 'all' || inputs.miner == 'ardupilot_discourse' || github.event_name == 'schedule'
         run: |
           MAX="${{ inputs.max_records || '300' }}"
-          python3 tools/mining/run_all.py --miner ardupilot_discourse --max $MAX --dry
+          ARGS=(--miner ardupilot_discourse --max "$MAX")
+          if [ "${{ inputs.dry_run || 'false' }}" = "true" ]; then ARGS+=(--dry); fi
+          python3 tools/mining/run_all.py "${ARGS[@]}"
 
       - name: Run DIYFPV catalog miner
         if: inputs.miner == 'all' || inputs.miner == 'diyfpv_catalog' || github.event_name == 'schedule'
         run: |
           MAX="${{ inputs.max_records || '300' }}"
-          python3 tools/mining/run_all.py --miner diyfpv_catalog --max $MAX --dry
-
-      - name: Run normalizers
-        if: inputs.dry_run != 'true'
-        run: |
-          cd tools/mining
-          python3 -c "
-          import sys
-          from normalizers import aggregate_cooccurrence, ardupilot_to_cooccurrence, diyfpv_to_prices
-          ardupilot_to_cooccurrence.main()
-          diyfpv_to_prices.main()
-          aggregate_cooccurrence.main()
-          "
+          ARGS=(--miner diyfpv_catalog --max "$MAX")
+          if [ "${{ inputs.dry_run || 'false' }}" = "true" ]; then ARGS+=(--dry); fi
+          python3 tools/mining/run_all.py "${ARGS[@]}"
 
       - name: Commit normalizer output
-        if: inputs.dry_run != 'true'
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add \
             "forge-source/forge_co_occurrence.json" \
             "forge-source/forge_database.json" \
+            "forge-source/forge_parts_canonical.json" \
             tools/mining/output/raw/ || true
           if git diff --staged --quiet; then
             echo "No changes from API miners — nothing to commit."
@@ -277,11 +273,11 @@ jobs:
           path: tools/mining/output/raw/
           if-no-files-found: warn
 
-  # ─── DOM miners: RotorBuilds + SAM.gov (workflow_dispatch only) ──────────
-  # RotorBuilds requires DOM parsing; SAM.gov requires API key secret.
-  # Both are dispatch-only until fully validated in production.
+  # ─── Dispatch miners: RotorBuilds + SAM.gov + Blue UAS ──────────────────
+  # RotorBuilds and Blue UAS require DOM parsing; SAM.gov requires an API key.
+  # All three are dispatch-only until fully validated in production.
   dom-miners:
-    name: 'RotorBuilds + SAM.gov (dispatch only)'
+    name: 'RotorBuilds + SAM.gov + Blue UAS (dispatch only)'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     # Writer jobs run one at a time inside this workflow as well.  always()
@@ -291,13 +287,16 @@ jobs:
       always() &&
       needs.smoke-miners.result == 'success' &&
       github.event_name == 'workflow_dispatch' &&
-      (inputs.miner == 'all' || inputs.miner == 'rotorbuilds' || inputs.miner == 'sam_gov')
+      (inputs.miner == 'all' || inputs.miner == 'rotorbuilds' ||
+       inputs.miner == 'sam_gov' || inputs.miner == 'blue_uas')
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.SYNC_PAT }}
+          ref: master
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -310,19 +309,30 @@ jobs:
           MINER="${{ inputs.miner }}"
           MAX="${{ inputs.max_records }}"
           DRY="${{ inputs.dry_run }}"
-          ARGS="--max $MAX"
-          if [ "$MINER" != "all" ]; then ARGS="$ARGS --miner $MINER"; fi
-          if [ "$DRY" = "true" ]; then ARGS="$ARGS --dry"; fi
-          python3 tools/mining/run_all.py $ARGS
+          run_one() {
+            local selected="$1"
+            local args=(--miner "$selected" --max "$MAX")
+            if [ "$DRY" = "true" ]; then args+=(--dry); fi
+            python3 tools/mining/run_all.py "${args[@]}"
+          }
+          if [ "$MINER" = "all" ]; then
+            run_one rotorbuilds
+            run_one sam_gov
+            run_one blue_uas
+          else
+            run_one "$MINER"
+          fi
 
       - name: Commit output
-        if: inputs.dry_run != 'true'
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add \
             "forge-source/forge_co_occurrence.json" \
             "forge-source/forge_database.json" \
+            "forge-source/forge_parts_canonical.json" \
+            "forge-source/forge_blue_uas_cleared.json" \
             "forge-source/solicitations.json" \
             tools/mining/output/raw/ || true
           if git diff --staged --quiet; then
@@ -373,6 +383,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.SYNC_PAT }}
+          ref: master
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -385,18 +397,21 @@ jobs:
         run: |
           MAX="${{ inputs.max_records || '150' }}"
           DRY="${{ inputs.dry_run || 'false' }}"
-          ARGS="--max $MAX"
-          if [ "$DRY" = "true" ]; then ARGS="$ARGS --dry"; fi
-          cd tools/mining
-          python3 miners/mine_pilotinstitute.py $ARGS
+          ARGS=(--max "$MAX")
+          if [ "$DRY" = "true" ]; then ARGS+=(--dry); fi
+          python3 tools/mining/miners/mine_pilotinstitute.py "${ARGS[@]}"
 
       - name: Backfill canonical URLs for curated DFR sources
+        if: ${{ !inputs.dry_run }}
         run: |
           # Curated records (dhs_fema_curated, faa_gov_curated) are synthesized
           # and never had url populated at creation time. Inject canonical URLs
           # so DFRIntelFeed.jsx can render the 'src ↗' link.
           python3 - << 'PYEOF'
-          import json
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("tools").resolve()))
+          from mining.normalizers.normalizer_io import write_json_atomic
           CANONICAL = {
               "dhs_fema_curated": "https://www.fema.gov/grants/tools/authorized-equipment-list",
               "faa_gov_curated":  "https://www.faa.gov/uas/advanced_operations/beyond_visual_line_of_sight/beyond",
@@ -410,14 +425,14 @@ jobs:
                   r["url"] = CANONICAL[r["source"]]
                   patched += 1
           if patched:
-              with open(path, "w") as f:
-                  json.dump(d, f, indent=2)
+              write_json_atomic(Path(path), d)
               print(f"Backfilled {patched} curated source URLs in dfr_master.json")
           else:
               print("No curated URL backfill needed")
           PYEOF
 
       - name: Commit updated dfr_master.json and raw output
+        if: ${{ !inputs.dry_run }}
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -425,8 +440,8 @@ jobs:
           if git diff --staged --quiet; then
             echo "No new Pilot Institute records — nothing to commit."
           else
-            COUNT=$(git diff --staged --stat | grep pilotinstitute | head -1)
-            git commit -m "data(dfr): mine_pilotinstitute — $COUNT"
+            NFILES=$(git diff --staged --name-only | wc -l)
+            git commit -m "data(dfr): mine_pilotinstitute — ${NFILES} files"
             pushed=0
             for delay in 2 4 8 16; do
               if git push origin HEAD:master; then

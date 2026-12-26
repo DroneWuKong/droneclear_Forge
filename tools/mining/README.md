@@ -81,13 +81,34 @@ python tools/mining/run_all.py --miner rotorbuilds --max 25 --dry
 ```
 
 `--dry` skips the normalizer step so you can inspect raw output before aggregating.
+It still enforces the collector health gate: discovery/index records and
+diagnostic metadata do not count as publishable results. The command exits
+nonzero after reporting every selected miner that raised or produced zero
+publishable records.
 
 ### Run everything
 
 ```bash
-export SAM_GOV_API_KEY=...  # only if running sam_gov
+export SAM_GOV_API_KEY=...  # required because the full run includes sam_gov
 python tools/mining/run_all.py --max 100
 ```
+
+Non-dry runs invoke only the normalizers fed by the selected miner. Required
+input that is empty, malformed, or normalizes to an unexpected empty snapshot
+fails the command without replacing the existing artifact. Successful output
+is replaced atomically. A valid enrichment input with no catalog matches is a
+successful no-op and leaves the existing artifact byte-for-byte unchanged.
+When an artifact combines sources, a single-source refresh retains the other
+source's provenanced slice (RotorBuilds aliases and ArduPilot co-occurrence)
+instead of silently erasing it. Capped catalog runs also retain prior canonical
+parts that were not observed in the current slice. Blue UAS snapshots retain a
+validated prior cleared/framework slice when only the other slice is observed;
+without one, publication fails closed.
+
+Pilot Institute is intentionally not exposed through `run_all.py`: its
+dedicated `mine_pilotinstitute.py` command owns both collection and the tracked
+`data/dfr` projection. Workflows and health checks route Pilot runs there so a
+successful command always reaches its publication boundary exactly once.
 
 ### Force a re-fetch (bypass cache)
 
@@ -119,5 +140,5 @@ FORGE_MINE_RESPECT_ROBOTS=0 python tools/mining/run_all.py --miner rotorbuilds
 | Rate limit too aggressive → IP banned | `min_request_interval_sec` is conservative (4s for RotorBuilds); start with `--max 25` |
 | DOM changes silently break parsers | Snapshot the cache; diff before each run; fail loud on zero-records |
 | Scraped data stale within weeks | Treat as a quarterly refresh, not real-time |
-| Normalization errors pollute forge_database.json | Normalizers write to SEPARATE `forge_co_occurrence.json` etc., never overwrite `forge_database.json` |
+| Normalization errors pollute generated data | Strict JSONL reads and atomic JSON replacement preserve the last-known-good artifact; the orchestrator exits nonzero |
 | Someone commits raw scrape output | `.gitignore` blocks `output/raw/` and `output/.cache/` |

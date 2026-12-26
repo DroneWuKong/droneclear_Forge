@@ -31,17 +31,25 @@ Status: PRODUCTION. Run daily or on-demand via GitHub Actions.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
+import logging
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from mining.lib.base_miner import BaseMiner, MinerConfig, Record  # noqa: E402
+from mining.normalizers.normalizer_io import write_json_atomic  # noqa: E402
+
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DFR_RAW_DIR = REPO_ROOT / "data" / "dfr" / "raw"
+DFR_MASTER_FILE = REPO_ROOT / "data" / "dfr" / "dfr_master.json"
 
 
 # ---------------------------------------------------------------------------
@@ -97,6 +105,8 @@ class PilotInstituteMiner(BaseMiner):
             respect_robots=True,
             robots_block_behavior="skip",
             max_retries=2,
+            cache_dir=REPO_ROOT / "tools" / "mining" / "output" / ".cache",
+            raw_dir=REPO_ROOT / "tools" / "mining" / "output" / "raw",
         )
 
     # Sitemap locations (WordPress standard)
@@ -236,6 +246,7 @@ class PilotInstituteMiner(BaseMiner):
                 "matched_keywords": matched,
                 "relevance_score": score,
                 "source": "pilotinstitute",
+                "url": url,
                 "source_url": url,
                 "vertical_tag": "dfr",
                 "paywall": False,
@@ -277,13 +288,17 @@ def normalize_to_dfr_master(raw_records: list[dict], snapshot_date: str) -> list
     out = []
     for r in raw_records:
         d = r.get("data", r)   # handle both Record.data dict and raw dict
-        if not d.get("title") or not d.get("url"):
+        canonical_url = d.get("url") or d.get("source_url")
+        if not d.get("title") or not canonical_url:
             continue
 
         out.append({
-            "id": d.get("id", f"pilotinstitute_{hashlib.sha1(d['url'].encode()).hexdigest()[:10]}"),
+            "id": d.get(
+                "id",
+                f"pilotinstitute_{hashlib.sha1(canonical_url.encode()).hexdigest()[:10]}",
+            ),
             "title": d["title"],
-            "url": d["url"],
+            "url": canonical_url,
             "source": "pilotinstitute",
             "source_file": f"pilotinstitute_{snapshot_date}.json",
             "pub_date": d.get("pub_date") or d.get("mod_date") or snapshot_date,
@@ -293,8 +308,8 @@ def normalize_to_dfr_master(raw_records: list[dict], snapshot_date: str) -> list
             "paywall": False,
             "confidence": d.get("relevance_score", 70),
             "matched_keywords": d.get("matched_keywords", []),
-            "mined_at": datetime.utcnow().isoformat() + "Z",
-            "normalized_at": datetime.utcnow().isoformat() + "Z",
+            "mined_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "normalized_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             "snapshot_date": snapshot_date,
         })
     return out
@@ -320,13 +335,13 @@ def _categorize(d: dict) -> str:
 
 def merge_into_dfr_master(
     new_records: list[dict],
-    master_path: str = "data/dfr/dfr_master.json",
+    master_path: str | Path | None = None,
 ) -> tuple[int, int]:
     """
     Merge normalized records into dfr_master.json.
     Deduplicates by URL. Returns (added, skipped) counts.
     """
-    master_path = Path(master_path)
+    master_path = Path(master_path) if master_path is not None else DFR_MASTER_FILE
     master = json.loads(master_path.read_text(encoding="utf-8")) if master_path.exists() else {"records": [], "meta": {}}
     existing_urls = {r.get("url") for r in master.get("records", [])}
 
@@ -340,7 +355,7 @@ def merge_into_dfr_master(
             added += 1
 
     if added:
-        master_path.write_text(json.dumps(master, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_json_atomic(master_path, master)
 
     return added, skipped
 
@@ -349,10 +364,7 @@ def merge_into_dfr_master(
 # CLI entrypoint
 # ---------------------------------------------------------------------------
 
-if __name__ == "__main__":
-    import logging
-    import argparse
-
+def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     log = logging.getLogger("mine_pilotinstitute")
 
@@ -360,32 +372,51 @@ if __name__ == "__main__":
     parser.add_argument("--max", type=int, default=100, help="Max article records to emit")
     parser.add_argument("--dry", action="store_true", help="Print records, don't write files")
     parser.add_argument("--no-merge", action="store_true", help="Write raw file but skip dfr_master merge")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.max < 1:
+        parser.error("--max must be at least 1")
 
-    today = datetime.utcnow().strftime("%Y-%m-%d")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
     miner = PilotInstituteMiner(PilotInstituteMiner.default_config())
     records = miner.run(max_records=args.max)
-    log.info(f"Miner complete: {len(records)} records emitted")
+    publishable = [r for r in records if getattr(r, "record_type", "") == "article"]
+    log.info(
+        "Miner complete: %d publishable / %d total records emitted",
+        len(publishable),
+        len(records),
+    )
+    if not publishable:
+        log.error("Pilot Institute miner produced zero publishable article records")
+        return 1
 
     if args.dry:
-        for r in records:
+        for r in publishable:
             print(json.dumps(r.data if hasattr(r, 'data') else r, indent=2, ensure_ascii=False)[:400])
             print()
-        raise SystemExit(0)
+        return 0
 
-    # Write raw output
-    raw_path = Path(f"data/dfr/raw/pilotinstitute_{today}.json")
-    raw_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_data = [r.data if hasattr(r, 'data') else r for r in records]
-    raw_path.write_text(json.dumps(raw_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    raw_data = [r.data if hasattr(r, "data") else r for r in publishable]
+    normalized = normalize_to_dfr_master(raw_data, today)
+    if not normalized:
+        log.error(
+            "Pilot Institute normalizer produced zero valid records; "
+            "preserving last-known-good output"
+        )
+        return 1
+
+    raw_path = DFR_RAW_DIR / f"pilotinstitute_{today}.json"
+    write_json_atomic(raw_path, raw_data)
     log.info(f"Raw output: {raw_path} ({len(raw_data)} records)")
 
     if args.no_merge:
-        raise SystemExit(0)
+        return 0
 
-    # Normalize and merge
-    normalized = normalize_to_dfr_master(raw_data, today)
     added, skipped = merge_into_dfr_master(normalized)
     log.info(f"dfr_master.json: +{added} new, {skipped} skipped (already present)")
-    print(f"\nDone. {len(records)} articles mined → {added} added to dfr_master.json")
+    print(f"\nDone. {len(publishable)} articles mined → {added} added to dfr_master.json")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

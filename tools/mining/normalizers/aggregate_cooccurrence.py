@@ -32,8 +32,13 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
+
+if __package__:
+    from .normalizer_io import read_jsonl, write_json_atomic
+else:  # Support direct script execution.
+    from normalizer_io import read_jsonl, write_json_atomic
 
 
 RAW_DIR = Path("tools/mining/output/raw")
@@ -63,14 +68,7 @@ def canonicalize(name: str) -> str:
 
 
 def load_raw() -> list[dict]:
-    records = []
-    for p in sorted(RAW_DIR.glob("rotorbuilds-*.jsonl")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                records.append(json.loads(line))
-            except json.JSONDecodeError:
-                continue
-    return records
+    return list(read_jsonl(sorted(RAW_DIR.glob("rotorbuilds-*.jsonl"))))
 
 
 def build_class_hint(prop_size_inch: int | None, title: str, tags: list[str]) -> str:
@@ -155,8 +153,9 @@ def aggregate(raw: list[dict]) -> dict:
 
     return {
         "$schema": "https://droneclear.ai/schemas/co-occurrence-v1.json",
-        "generated": datetime.utcnow().isoformat() + "Z",
+        "generated": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "source_build_count": build_count,
+        "rotorbuilds_build_count": build_count,
         "pair_count": len(pairs),
         "pairs": pairs,
         # Flat inverted index for wingman.html: part → {related_part: count}
@@ -164,13 +163,92 @@ def aggregate(raw: list[dict]) -> dict:
     }
 
 
-def main():
+def _pair_key(pair: dict) -> tuple[tuple[str, str], tuple[str, str]]:
+    return tuple(sorted((
+        (pair["category_a"], pair["part_a"]),
+        (pair["category_b"], pair["part_b"]),
+    )))
+
+
+def _rebuild_inverted_index(pairs: list[dict]) -> dict[str, dict[str, int]]:
+    cooccurrence: dict[str, dict[str, int]] = defaultdict(dict)
+    for pair in pairs:
+        part_a, part_b = pair["part_a"], pair["part_b"]
+        count = pair["count"]
+        cooccurrence[part_a][part_b] = cooccurrence[part_a].get(part_b, 0) + count
+        cooccurrence[part_b][part_a] = cooccurrence[part_b].get(part_a, 0) + count
+    return {
+        part: dict(sorted(related.items(), key=lambda item: -item[1])[:20])
+        for part, related in cooccurrence.items()
+    }
+
+
+def preserve_ardupilot_signal(output: dict) -> dict:
+    """Keep prior ArduPilot contributions during a RotorBuilds-only refresh."""
+    if not OUT_FILE.exists():
+        return output
+
+    existing = json.loads(OUT_FILE.read_text(encoding="utf-8"))
+    thread_count = existing.get("ardupilot_thread_count", 0)
+    if not isinstance(thread_count, int) or thread_count < 0:
+        raise ValueError("existing ardupilot_thread_count must be a non-negative integer")
+
+    pairs = output["pairs"]
+    pair_index = {_pair_key(pair): pair for pair in pairs}
+    for prior in existing.get("pairs", []):
+        classes = prior.get("build_classes") or {}
+        ardupilot_weight = classes.get("ardupilot")
+        if ardupilot_weight is None:
+            continue
+        if not isinstance(ardupilot_weight, (int, float)) or ardupilot_weight <= 0:
+            raise ValueError("existing ArduPilot pair weight must be positive")
+
+        key = _pair_key(prior)
+        if key in pair_index:
+            current = pair_index[key]
+            current["count"] += ardupilot_weight
+            current.setdefault("build_classes", {})["ardupilot"] = ardupilot_weight
+        else:
+            current = {
+                "category_a": prior["category_a"],
+                "part_a": prior["part_a"],
+                "category_b": prior["category_b"],
+                "part_b": prior["part_b"],
+                "count": ardupilot_weight,
+                "build_classes": {"ardupilot": ardupilot_weight},
+            }
+            pairs.append(current)
+            pair_index[key] = current
+
+    pairs.sort(key=lambda pair: -pair["count"])
+    output["pair_count"] = len(pairs)
+    output["cooccurrence"] = _rebuild_inverted_index(pairs)
+    if thread_count:
+        output["ardupilot_thread_count"] = thread_count
+        output["source_build_count"] += thread_count
+    return output
+
+
+def main() -> bool:
     raw = load_raw()
+    if not raw:
+        print("RotorBuilds normalizer: no raw records; preserving existing artifact")
+        return False
+
     agg = aggregate(raw)
-    OUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    OUT_FILE.write_text(json.dumps(agg, indent=2), encoding="utf-8")
+    if agg["source_build_count"] == 0 or agg["pair_count"] == 0:
+        print(
+            "RotorBuilds normalizer: zero usable builds/pairs; "
+            "preserving existing artifact"
+        )
+        return False
+
+    agg = preserve_ardupilot_signal(agg)
+
+    write_json_atomic(OUT_FILE, agg)
     print(f"wrote {OUT_FILE}: {agg['pair_count']} pairs from {agg['source_build_count']} builds")
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)

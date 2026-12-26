@@ -17,6 +17,11 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __package__:
+    from .normalizer_io import read_jsonl, write_json_atomic
+else:  # Support direct script execution.
+    from normalizer_io import read_jsonl, write_json_atomic
+
 RAW_DIR  = Path("tools/mining/output/raw")
 SOL_FILE = Path("forge-source/solicitations.json")
 
@@ -57,14 +62,9 @@ def _is_gray_zone(title: str) -> bool:
 
 def load_raw() -> list[dict]:
     records = []
-    for p in sorted(RAW_DIR.glob("sam_gov-*.jsonl")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-                if r.get("record_type") == "federal_opportunity":
-                    records.append(r)
-            except json.JSONDecodeError:
-                continue
+    for r in read_jsonl(sorted(RAW_DIR.glob("sam_gov-*.jsonl"))):
+        if r.get("record_type") == "federal_opportunity":
+            records.append(r)
     return records
 
 
@@ -148,16 +148,19 @@ def merge(existing: dict, new_entries: list[dict]) -> dict:
     return existing
 
 
-def main():
+def main() -> bool:
     raw = load_raw()
     if not raw:
-        print("  SAM.gov normalizer: no raw records found — skipping (need SAM_GOV_API_KEY run)")
-        return
+        print("  SAM.gov normalizer: no opportunities; preserving existing artifact")
+        return False
 
     new_entries = normalize(raw)
-    if not raw:
-        print("  SAM.gov: 0 records after normalization")
-        return
+    if not new_entries:
+        print(
+            "  SAM.gov normalizer: zero valid opportunities after normalization; "
+            "preserving existing artifact"
+        )
+        return False
 
     if SOL_FILE.exists():
         existing = json.loads(SOL_FILE.read_text(encoding="utf-8"))
@@ -165,9 +168,10 @@ def main():
         existing = {"meta": {}, "solicitations": []}
 
     merged = merge(existing, new_entries)
-    SOL_FILE.write_text(json.dumps(merged, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_json_atomic(SOL_FILE, merged)
     print(f"  wrote {SOL_FILE}")
+    return True
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)

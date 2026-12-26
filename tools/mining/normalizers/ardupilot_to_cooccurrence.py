@@ -22,6 +22,11 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __package__:
+    from .normalizer_io import read_jsonl, write_json_atomic
+else:  # Support direct script execution.
+    from normalizer_io import read_jsonl, write_json_atomic
+
 RAW_DIR  = Path("tools/mining/output/raw")
 OUT_FILE = Path("forge-source/forge_co_occurrence.json")
 
@@ -87,14 +92,9 @@ TAG_MAP: dict[str, tuple[str, str]] = {
 
 def load_raw() -> list[dict]:
     records = []
-    for p in sorted(RAW_DIR.glob("ardupilot_discourse-*.jsonl")):
-        for line in p.read_text(encoding="utf-8").splitlines():
-            try:
-                r = json.loads(line)
-                if r.get("record_type") == "thread":
-                    records.append(r)
-            except json.JSONDecodeError:
-                continue
+    for r in read_jsonl(sorted(RAW_DIR.glob("ardupilot_discourse-*.jsonl"))):
+        if r.get("record_type") == "thread":
+            records.append(r)
     return records
 
 
@@ -133,17 +133,66 @@ def aggregate(raw: list[dict]) -> tuple[Counter, dict]:
     return pair_counts, class_by_pair, build_count
 
 
-def merge_into_cooccurrence(pair_counts: Counter, class_by_pair: dict, build_count: int):
-    """Merge ArduPilot pairs into existing forge_co_occurrence.json."""
+def merge_into_cooccurrence(
+    pair_counts: Counter, class_by_pair: dict, build_count: int
+) -> bool:
+    """Replace the prior ArduPilot slice in forge_co_occurrence.json."""
     if not pair_counts:
-        print("  ArduPilot: no pairs to merge")
-        return
+        print("  ArduPilot: no mapped cross-category pairs; no change needed")
+        return True
 
     # Load existing
     if OUT_FILE.exists():
         existing = json.loads(OUT_FILE.read_text(encoding="utf-8"))
     else:
-        existing = {"pairs": [], "cooccurrence": {}, "source_build_count": 0}
+        existing = {
+            "pairs": [],
+            "cooccurrence": {},
+            "source_build_count": 0,
+            "rotorbuilds_build_count": 0,
+        }
+
+    prior_thread_count = existing.pop("ardupilot_thread_count", 0)
+    if not isinstance(prior_thread_count, int) or prior_thread_count < 0:
+        raise ValueError("existing ardupilot_thread_count must be a non-negative integer")
+    source_build_count = existing.get("source_build_count", 0)
+    if not isinstance(source_build_count, int) or source_build_count < 0:
+        raise ValueError("existing source_build_count must be a non-negative integer")
+    rotorbuilds_build_count = existing.get("rotorbuilds_build_count")
+    if rotorbuilds_build_count is None:
+        rotorbuilds_build_count = max(source_build_count - prior_thread_count, 0)
+    if not isinstance(rotorbuilds_build_count, int) or rotorbuilds_build_count < 0:
+        raise ValueError("existing rotorbuilds_build_count must be a non-negative integer")
+
+    # Remove the previously published ArduPilot contribution before merging
+    # this snapshot. This prevents a daily refresh from inflating counts while
+    # retaining the independent RotorBuilds portion of shared pairs.
+    retained_pairs = []
+    for pair in existing.get("pairs", []):
+        classes = pair.get("build_classes") or {}
+        if "ardupilot" not in classes:
+            retained_pairs.append(pair)
+            continue
+        ardupilot_weight = classes["ardupilot"]
+        if not isinstance(ardupilot_weight, (int, float)) or ardupilot_weight <= 0:
+            raise ValueError("existing ArduPilot pair weight must be positive")
+        other_classes = {
+            name: count for name, count in classes.items() if name != "ardupilot"
+        }
+        if not all(
+            isinstance(count, (int, float)) and count > 0
+            for count in other_classes.values()
+        ):
+            raise ValueError("existing non-ArduPilot pair weights must be positive")
+        if other_classes:
+            retained = dict(pair)
+            retained["build_classes"] = other_classes
+            retained["count"] = sum(other_classes.values())
+            retained_pairs.append(retained)
+
+    existing["pairs"] = retained_pairs
+    existing["source_build_count"] = rotorbuilds_build_count
+    existing["rotorbuilds_build_count"] = rotorbuilds_build_count
 
     # Index existing pairs
     pair_index: dict[tuple, int] = {}
@@ -152,7 +201,7 @@ def merge_into_cooccurrence(pair_counts: Counter, class_by_pair: dict, build_cou
         pair_index[key] = i
 
     added, updated = 0, 0
-    pairs = existing.get("pairs", [])
+    pairs = existing["pairs"]
     for (a, b), count in pair_counts.most_common():
         entry = {
             "category_a": a[0], "part_a": a[1],
@@ -189,23 +238,27 @@ def merge_into_cooccurrence(pair_counts: Counter, class_by_pair: dict, build_cou
     existing["pairs"] = sorted(pairs, key=lambda p: -p["count"])
     existing["pair_count"] = len(pairs)
     existing["cooccurrence"] = cooccurrence_sorted
-    existing["source_build_count"] = existing.get("source_build_count", 0) + build_count
+    existing["source_build_count"] = rotorbuilds_build_count + build_count
     existing["generated"] = datetime.now(timezone.utc).isoformat()
     existing["ardupilot_thread_count"] = build_count
 
-    OUT_FILE.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    write_json_atomic(OUT_FILE, existing)
     print(f"  ArduPilot: +{added} new pairs, {updated} updated, {build_count} threads processed")
     print(f"  wrote {OUT_FILE}")
+    return True
 
 
-def main():
+def main() -> bool:
     raw = load_raw()
     if not raw:
-        print("  ArduPilot normalizer: no raw records found — run ardupilot_discourse miner first")
-        return
+        print(
+            "  ArduPilot normalizer: no thread records; "
+            "preserving existing artifact"
+        )
+        return False
     pair_counts, class_by_pair, build_count = aggregate(raw)
-    merge_into_cooccurrence(pair_counts, class_by_pair, build_count)
+    return merge_into_cooccurrence(pair_counts, class_by_pair, build_count)
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(0 if main() else 1)
