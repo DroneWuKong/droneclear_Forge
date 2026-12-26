@@ -1,0 +1,71 @@
+// A family ID stays valid for old builds. Only a selected configuration supplies
+// variant-specific measurements. Do not copy a family offer or compatibility
+// assumptions to a different winding, frame size or hardware revision.
+function configurations(parent, entry, reviewed_on, category) {
+  const group = entry.configurations;
+  if (!group) return [];
+  const {model, basis, options} = group;
+  if (!model || !basis || !Array.isArray(options) || options.length < 2)
+    throw Error('Invalid configurations for ' + parent.pid);
+  const references = group.references || [];
+  const validUrl = s => /^https:\/\/[^/]+\/[^\s?#]+$/.test(s);
+  if (!references.every(validUrl)) throw Error('Invalid reference for ' + parent.pid);
+  if (references.length) parent.catalog_references = references;
+  const hasCurrent = options.some(o => o.amps != null);
+  const hasLength = options.some(o => o.length_mm != null);
+  const hasWindings = options.some(o => o.kv != null);
+  const hasSizes = options.some(o => o.inches != null);
+  const children = options.map(option => {
+    const {id, label, weight_g, kv, inches, amps, length_mm} = option;
+    const source = option.source || entry.weight_g.source;
+    const pid = parent.pid + '-' + id;
+    const positive = n => Number.isFinite(n) && n > 0;
+    if (typeof id !== 'string' || !/^[A-Z0-9-]+$/.test(id) || !label || !validUrl(source) ||
+        (hasCurrent && !positive(amps)) || (hasLength && !positive(length_mm)) ||
+        (weight_g !== null && !positive(weight_g)) ||
+        (hasWindings && !positive(kv)) || (hasSizes && !positive(inches)) ||
+        (option.price_usd != null && !positive(option.price_usd)))
+      throw Error('Invalid catalog option ' + pid);
+    const note = weight_g === null ? 'No verified mass for this configuration.' : basis;
+    const evidence = {reviewed_on, weight_g:{
+      source, note, reviewed_on, ...(references.length ? {references} : {}), status:weight_g === null ? 'no_value' : 'supported'
+    }};
+    // A newer upstream offer must also supersede the old per-option prices.
+    const price = parent.catalog_review?.price_usd?.status === 'no_offer'
+      ? option.price_usd ?? null : null;
+    if (price !== null) evidence.price_usd = {
+      source:entry.price_usd.source, note:'Listed USD offer for this option.', reviewed_on, status:'supported'
+    };
+    return {
+      pid, name:model+' — '+label, category:parent.category || category, manufacturer:parent.manufacturer,
+      link:source,
+      ...(parent.hardware_revision ? {hardware_revision:parent.hardware_revision} : {}),
+      catalog_variant:{parent:parent.pid, label}, catalog_review:evidence,
+      weight_g, schema_data:{weight_g}, price_usd:price, approx_price:price,
+      ...(kv ? {kv, kv_rating:kv} : {}),
+      ...(amps ? {continuous_current_a:amps, continuous_current_per_motor_a:amps} : {}),
+      ...(length_mm ? {length_mm} : {}),
+      ...(inches ? {frame_size_in:inches, size_class:inches+'_inch'} : {})
+    };
+  });
+  parent.variant_ids = children.map(c => c.pid);
+  // A single default in the feed must not masquerade as a family specification.
+  function clearDefaults(fields, tag) {
+    for (const obj of [parent, parent.schema_data, parent.compatibility]) {
+      if (!obj) continue;
+      for (const field of fields) delete obj[field];
+      for (const k of ['_compat_soft','_compat_hard']) {
+        if (Array.isArray(obj[k])) obj[k] = obj[k].filter(f => !fields.includes(f));
+      }
+    }
+    if (Array.isArray(parent.tags)) parent.tags = parent.tags.filter(t => !tag.test(t));
+  }
+  if (hasWindings) clearDefaults(['kv','kv_rating'], /^\d+\s*kv$/i);
+  if (hasSizes) clearDefaults(['size_class','prop_size_min_in','prop_size_max_in',
+    'wheelbase_mm','frame_size_in','arm_configuration'], /^\d+(?:\.\d+)?in$/i);
+  if (hasCurrent) clearDefaults(['continuous_current_a','continuous_current_per_motor_a'], /^\d+a$/i);
+  if (hasLength) clearDefaults(['length_mm'], /^\d+mm$/i);
+  return children;
+}
+
+module.exports = configurations;

@@ -148,6 +148,9 @@ body:has(#build-drawer.open) :is(#uas-analytics-consent,#uas-analytics-choices){
 .bom-row .bom-price{color:var(--text);flex-shrink:0;margin-left:6px}
 .build-slot{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;margin-bottom:6px;display:flex;align-items:center;gap:10px}
 .build-slot .slot-cat{font:500 10px var(--mono);color:var(--text-x);text-transform:uppercase;letter-spacing:.06em;min-width:70px}
+.variant-selector{display:block;width:100%;min-width:0;padding:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:var(--r);font:500 13px var(--sans)}
+.variant-field{display:block;margin:-2px 0 14px;font:500 12px var(--sans);color:var(--text-s)}
+.variant-field select{margin-top:5px}
 .build-slot .slot-name{font:500 11px var(--sans);color:var(--text-s);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .build-slot .slot-remove{background:none;border:none;color:var(--text-x);cursor:pointer;font-size:14px;flex-shrink:0;padding:2px}
 .build-slot .slot-remove:hover{color:var(--red)}
@@ -1217,7 +1220,8 @@ function openModal(pid) {
   $('modal-name').textContent = p.name || '';
   $('modal-mfr').textContent = p.manufacturer || '';
   $('modal-pid').textContent = p.pid || '';
-  $('modal-desc-wrap').textContent = p.description || 'No description available.';
+  $('modal-desc-wrap').textContent = [p.hardware_revision, p.description,
+    p.catalog_variant && p.catalog_review?.weight_g?.note].filter(Boolean).join(' · ') || 'No description available.';
 
   // Image
   const imgPh = $('modal-img-ph');
@@ -1325,6 +1329,26 @@ function shareBuild() {
   }
 }
 
+function variantSelector(item) {
+  const part = allParts.find(p=>p.pid===item.pid);
+  const parent = part?.catalog_variant ? allParts.find(p=>p.pid===part.catalog_variant.parent) : part;
+  if (!parent?.variant_ids) return '';
+  const choices = [parent.pid, ...parent.variant_ids].map(id=>{
+    const option = allParts.find(p=>p.pid===id);
+    if (!option) return '';
+    const label = option.catalog_variant?.label || 'Unspecified';
+    const mass = values.weight(option);
+    const price = values.price(option).amount;
+    const used = item.pid!==id && build.some(b=>b.pid===id);
+    const text = [label, mass==null?'mass unknown':mass+' g',
+      price==null?'price unknown':'$'+price.toFixed(2), used?'in build':''].filter(Boolean).join(' · ');
+    return `<option value="${esc(id)}" ${item.pid===id?'selected':''} ${used?'disabled':''}>${esc(text)}</option>`;
+  }).join('');
+  return `<label class="variant-field">Configuration
+    <select class="variant-selector" data-variant="${esc(item.pid)}" aria-label="Configuration for ${esc(parent.name)}">${choices}</select>
+  </label>`;
+}
+
 function updateBuildUI() {
   $('build-progress').textContent=build.length ? build.length+' selected parts. Add parts below; review your list and its known cost when ready.' : 'Choose a frame or search for a part to start your component list.';
   $('build-cost-link').href=buildPersisted?'/cost/?build='+encodeURIComponent(buildDocument.active_id):'/cost/?b='+values.encodeItems(build);
@@ -1349,7 +1373,19 @@ function updateBuildUI() {
       <label style="font-size:11px">Qty <input type="number" min="1" max="999" step="1" value="${b.qty||1}" data-quantity="${esc(b.pid)}" aria-label="Quantity for ${esc(b.name)}" style="width:55px"></label>
       <button class="slot-remove" data-pid="${esc(b.pid)}" title="Remove"><i class="ph ph-x"></i></button>
     </div>
+    ${variantSelector(b)}
   `).join('');
+  slots.querySelectorAll('[data-variant]').forEach(select=>select.addEventListener('change',()=>{
+    const item = build.find(b=>b.pid===select.dataset.variant);
+    const part = allParts.find(p=>p.pid===select.value);
+    if (!item || !part || build.some(b=>b.pid===part.pid)) return;
+    Object.assign(item,{pid:part.pid,name:part.name,cat:part._cat});
+    saveBuild();
+    updateBuildUI();
+    renderFilterBar();
+    renderGrid();
+    Array.from(slots.querySelectorAll('[data-variant]')).find(el=>el.dataset.variant===part.pid)?.focus();
+  }));
   slots.querySelectorAll('.slot-remove').forEach(btn => {
     btn.addEventListener('click', () => removeFromBuild(btn.dataset.pid));
   });

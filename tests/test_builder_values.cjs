@@ -34,7 +34,7 @@ test('actual quote-bearing names and newlines are escaped without changing conte
 });
 test('actual inline drawer render and export survive all formerly crashing catalog records',()=>{
  const html=fs.readFileSync(new URL('../forge-source/index.html','file://'+__filename),'utf8');
- const source=html.slice(html.indexOf('function updateBuildUI() {'),html.indexOf('// ── ArduPilot .param generator'));
+ const source=html.slice(html.indexOf('function variantSelector(item) {'),html.indexOf('// ── ArduPilot .param generator'));
  const elements={};let csv='';
  const ctx=vm.createContext({values,buildPersisted:false,buildDocument:{active_id:'test'},build:buildFor(['ESC-1155','FC-2050','GPS-1075','BAT-FF-SL8AIR','ANT-1366']),allParts:parts,
  $:id=>elements[id]??={style:{},querySelectorAll:()=>[]},esc:s=>String(s),fmtCat:s=>s,

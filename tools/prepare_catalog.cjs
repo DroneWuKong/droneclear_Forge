@@ -53,11 +53,14 @@ function applyReview(p) {
   if (evidence.weight_g || evidence.price_usd) p.catalog_review = evidence;
 }
 
+const configurations = require('./catalog_configurations.cjs');
 const reconciliation = require('./catalog_reconciliation.json');
 
 // One decision per field. Refuse stale observations independently, so a new
 // offer cannot invalidate an unrelated weight correction (or vice versa).
 const stalePhrases = new Map([
+  ['SENS-0023', ' 290g.'],
+  ['MESH-5004', ' 4oz/110g core PCB.'],
   ['SENS-0012', ' at approximately 50g'],
   ['SENS-0013', ' at only 12g and 0.3W'],
   ['PRP-1034', ', weighing only 2.3g each'],
@@ -70,7 +73,7 @@ const stalePhrases = new Map([
   ['MTR-1271', ' - 1600KV'],
 ]);
 
-function reconcile(p) {
+function reconcile(p, additions) {
   const entry = reconciliation.parts[p.pid];
   if (!entry || !p.catalog_conflicts || entry.name !== p.name ||
       entry.listing !== (p.link || p.url || null)) return;
@@ -86,6 +89,10 @@ function reconcile(p) {
     }
     const review = (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on});
     review[field] = {prior, source, note, status, reviewed_on:reconciliation.reviewed_on};
+    if (field === 'weight_g') {
+      if (decision.revision) p.hardware_revision = decision.revision;
+      if (entry.configurations && !p.variant_ids) additions.push(p);
+    }
     // Only remove the disputed phrase, and only while this exact review applies.
     if (field === 'weight_g' && stalePhrases.has(p.pid) && typeof p.description === 'string') {
       p.description = p.description.replace(stalePhrases.get(p.pid), '');
@@ -156,17 +163,27 @@ function prepare(db) {
   let prices = 0, weights = 0;
   for (const [category,items] of Object.entries(components)) {
     if (!Array.isArray(items)) throw Error('Invalid component category '+category);
+    const additions = [];
     for (const p of items) {
       if (typeof p?.pid !== 'string' || !p.pid.trim() || ids.has(p.pid) ||
           typeof p.name !== 'string' || !p.name.trim()) throw Error('Invalid or duplicate part in '+category+': '+p?.pid);
       ids.add(p.pid);
       values.normalize(p);
       applyReview(p);
-      reconcile(p);
+      reconcile(p, additions);
       reconcileMirror(p);
       screen(p);
       if (p.catalog_conflicts?.price_usd) prices++;
       if (p.catalog_conflicts?.weight_g) weights++;
+    }
+    for (const parent of additions) {
+      const entry = reconciliation.parts[parent.pid];
+      for (const child of configurations(parent, entry, reconciliation.reviewed_on, category)) {
+        if (ids.has(child.pid)) throw Error('Duplicate variant ID '+child.pid);
+        screen(child);
+        ids.add(child.pid);
+        items.push(child);
+      }
     }
   }
   for (const pid of required) if (!ids.has(pid)) throw Error('Unresolved model component '+pid);

@@ -160,6 +160,24 @@ try {
   assert.doesNotMatch(await text('#detail-content'),/Weight conflict/);
   assert.ok(await page.locator('#detail-content a[href*="speedybee-mario-5-xh-arm"]').count());
   console.log('PASS reviewed mass and source on Forge');
+  await page.keyboard.press('Escape');
+  await page.fill('#global-search-input','MTR-1048');
+  await page.locator('.browse-item-name').filter({hasText:'ECO II'}).first().click();
+  const choice = page.locator('.variant-options a').filter({hasText:'1300KV'});
+  assert.match(await choice.innerText(),/47\.6 g/);
+  await choice.click();
+  const qty = page.locator('[data-quantity="MTR-1048-K1300"]');
+  await qty.waitFor({state:'attached'});
+  await page.click('#review-build');
+  await qty.fill('2');
+  await qty.press('Tab');
+  await page.selectOption('[data-variant="MTR-1048-K1300"]','MTR-1048-K1500');
+  assert.equal(await page.inputValue('[data-quantity="MTR-1048-K1500"]'),'2');
+  const [download] = await Promise.all([page.waitForEvent('download'),page.click('#btn-export')]);
+  const variantCsv = fs.readFileSync(await download.path(),'utf8');
+  assert.match(variantCsv,/1500KV/);
+  assert.match(variantCsv,/93\.8/);
+  console.log('PASS Forge configuration, changed winding, quantity and export');
   for(const url of [forge+'/platforms/',patterns+'/patterns-home/']) {
     await page.setViewportSize({width:390,height:844});
     await go(url);

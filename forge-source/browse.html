@@ -90,6 +90,10 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 .browse-item-name::after { content:""; position:absolute; inset:0; border-radius:8px; }
 .browse-item-name:focus-visible::after { outline:2px solid var(--accent); outline-offset:3px; }
 .browse-item-add { position:relative; z-index:1; background:none; border:1px solid var(--border); border-radius:50%; width:32px; height:32px; color:var(--accent); cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0; transition:background 0.15s; }
+.variant-options { margin:14px 0; padding:12px; border:1px solid var(--border); border-radius:6px; }
+.variant-options h3 { font-size:14px; margin:0 0 5px; }
+.variant-options a { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:center; min-height:42px; gap:4px 12px; color:var(--accent); border-top:1px solid var(--border); font-size:13px; }
+.variant-options small { display:block; margin-bottom:10px; color:var(--text-dim); }
 .browse-item-build { position:relative; z-index:1; display:inline-block; font:600 11px var(--mono); color:var(--text-bright); padding:5px 8px; border:1px solid var(--border); border-radius:4px; }
 .browse-item-add:hover { background:var(--accent-dim); }
 
@@ -1491,12 +1495,16 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
                 const date = esc(field.reviewed_on || review.reviewed_on);
                 const hasSource = /^https:\/\//.test(field.source || '');
                 const linkText = field.status && field.status !== 'supported' ? 'Reference' : 'Source checked';
+                const references = (field.references || (key === 'weight_g' && p.catalog_references) || [])
+                    .filter(url => /^https:\/\//.test(url))
+                    .map((url,i) => ' · <a target="_blank" rel="noopener noreferrer" href="' +
+                        esc(url) + '">Specification ' + (i+1) + '</a>').join('');
                 const citation = hasSource
                     ? '<a target="_blank" rel="noopener noreferrer" href="' + esc(field.source) +
                         '">' + linkText + ' ' + date + '</a>'
                     : 'Reviewed ' + date;
                 specsHtml += '<p class="modal-spec"><span>' + label + ' · ' + esc(field.note) +
-                    ' · ' + citation + '</span></p>';
+                    ' · ' + citation + references + '</span></p>';
             }
         }
         // Priority fields
@@ -1588,6 +1596,18 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             ? `<a href="/dossier/?component=${encodeURIComponent(p.pid)}" style="margin-top:10px;display:inline-flex;align-items:center;gap:6px;padding:6px 12px;background:rgba(220,38,38,.08);border:1px solid rgba(220,38,38,.3);border-radius:6px;font:600 11px var(--mono);color:#ef4444;text-decoration:none">Open component dossier →</a>`
             : '';
 
+        const family = p.catalog_variant ? parts.find(x=>x.pid===p.catalog_variant.parent) : p;
+        const options = (family?.variant_ids || []).map(id=>{
+            const choice = parts.find(x=>x.pid===id);
+            if (!choice?.catalog_variant) return '';
+            const mass = ForgeBuilderValues.weight(choice);
+            const price = ForgeBuilderValues.price(choice).amount;
+            const text = [choice.catalog_variant.label, mass==null?'mass unknown':mass+' g',
+                price==null?'price unknown':'$'+price.toFixed(2)].join(' · ');
+            return `<a href="/builder/?b=${encodeURIComponent(ForgeBuilderValues.encode([id]))}"><span>${esc(text)}</span><span>Start build →</span></a>`;
+        }).join('');
+        const optionsHtml = options ? `<section class="variant-options" aria-label="Configurations">
+            <h3>Choose a configuration</h3><small>${esc(family.catalog_review.weight_g.note)}</small>${options}</section>` : '';
         modalContent.innerHTML = `
             <button type="button" class="browse-modal-close" aria-label="Close component details" onclick="closeDetail()"><i class="ph ph-x"></i></button>
             ${hasImg ? `<img src="${p.image_file}" alt="${p.name}">` : ''}
@@ -1595,6 +1615,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             <div class="modal-mfr">${p.manufacturer || ''}</div>
             <div class="modal-pid">${p.pid}</div>
             ${verificationHtml}
+            ${optionsHtml}
             ${p.description ? `<div class="modal-desc">${p.description}</div>` : ''}
             ${specsHtml ? `<div class="modal-specs">${specsHtml}</div>` : ''}
             ${tagsHtml}
