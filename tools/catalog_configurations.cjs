@@ -39,6 +39,7 @@ function configurations(parent, entry, reviewed_on, category) {
     return {
       pid, name:model+' — '+label, category:parent.category || category, manufacturer:parent.manufacturer,
       link:source,
+      ...(parent.catalog_hardware && {catalog_hardware:parent.catalog_hardware}),
       ...(parent.hardware_revision ? {hardware_revision:parent.hardware_revision} : {}),
       catalog_variant:{parent:parent.pid, label}, catalog_review:evidence,
       weight_g, schema_data:{weight_g}, price_usd:price, approx_price:price,

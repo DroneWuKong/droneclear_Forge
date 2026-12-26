@@ -53,6 +53,7 @@ function applyReview(p) {
   if (evidence.weight_g || evidence.price_usd) p.catalog_review = evidence;
 }
 
+const identify = require('./catalog_hardware.cjs');
 const configurations = require('./catalog_configurations.cjs');
 const reconciliation = require('./catalog_reconciliation.json');
 
@@ -67,6 +68,10 @@ const stalePhrases = new Map([
   ['PRP-1227', ', and only weighs 1.7g each (3g with the included M5 adapters)'],
   ['FC-1296', ' 7.3g'],
   // These F40 listings reuse the 1600KV description across several windings.
+  ['MTR-1206', ' - 1600kv'],
+  ['MTR-1196', 'The Lumenier JB2407-11 1750KV Bardwell Motor. '],
+  ['MTR-1200', ' mm x mm stator..'],
+  ['MTR-1204', ' mm x mm stator..'],
   ['MTR-1253', ' - 1600KV'],
   ['MTR-1254', ' - 1600KV'],
   ['MTR-1265', ' - 1600KV'],
@@ -87,10 +92,16 @@ function reconcile(p, additions) {
           status !== 'supported' || !source || !Number.isFinite(value) || value <= 0)) {
       throw Error('Invalid catalog decision for ' + p.pid + ' ' + field);
     }
+    if (field === 'weight_g' && entry.hardware && !identify(p, entry.hardware)) continue;
     const review = (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on});
     review[field] = {prior, source, note, status, reviewed_on:reconciliation.reviewed_on};
     if (field === 'weight_g') {
       if (decision.revision) p.hardware_revision = decision.revision;
+      if (entry.references) {
+        if (!entry.references.every(url => /^https:\/\/[^/]+\/[^\s?#]+$/.test(url)))
+          throw Error('Invalid assembly reference for ' + p.pid);
+        p.catalog_references = entry.references;
+      }
       if (entry.configurations && !p.variant_ids) additions.push(p);
     }
     // Only remove the disputed phrase, and only while this exact review applies.

@@ -1487,6 +1487,16 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             const notices = [value.amount == null ? value.note : '', ForgeBuilderValues.weightNote(p)].filter(Boolean);
             specsHtml += '<p class="modal-spec">' + notices.map(esc).join('<br>') + '</p>';
         }
+        if (p.catalog_hardware) {
+            const h = p.catalog_hardware;
+            const links = [[h.registry,'Imported target'], [h.official,'ExpressLRS registry'], [h.reference,'Hardware reference']]
+                .filter(([url]) => /^https:\/\//.test(url || ''))
+                .map(([url,label]) => '<a target="_blank" rel="noopener noreferrer" href="' + esc(url) + '">' + label + '</a>');
+            const summary = [h.label, h.model, h.target, h.alias && 'Same hardware as ' + h.alias]
+                .filter(Boolean).map(esc);
+            specsHtml += '<p class="modal-spec" data-hardware><span style="overflow-wrap:anywhere">' +
+                [...summary, ...links].join(' · ') + '</span></p>';
+        }
         if (p.catalog_review) {
             const review = p.catalog_review;
             for (const [key, label] of [['weight_g','Mass'], ['price_usd','Offer']]) {
@@ -1616,7 +1626,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             <div class="modal-pid">${p.pid}</div>
             ${verificationHtml}
             ${optionsHtml}
-            ${p.description ? `<div class="modal-desc">${p.description}</div>` : ''}
+            ${p.description && p.description !== p.catalog_hardware?.label + ' · ' + p.catalog_hardware?.model
+                ? `<div class="modal-desc">${p.description}</div>` : ''}
             ${specsHtml ? `<div class="modal-specs">${specsHtml}</div>` : ''}
             ${tagsHtml}
             ${dossierHtml}

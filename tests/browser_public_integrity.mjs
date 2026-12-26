@@ -161,6 +161,15 @@ try {
   assert.ok(await page.locator('#detail-content a[href*="speedybee-mario-5-xh-arm"]').count());
   console.log('PASS reviewed mass and source on Forge');
   await page.keyboard.press('Escape');
+  await page.fill('#global-search-input','RX-MAFIA-RADIOMAS-br3');
+  await page.locator('.browse-item-name').filter({hasText:'BR3'}).first().click();
+  const hardware = page.locator('#detail-content [data-hardware]');
+  assert.match(await hardware.innerText(),/Bandit BR3/);
+  assert.match(await hardware.innerText(),/radiomaster.rx_900.br3/);
+  assert.equal(await hardware.locator('a[href*="targets.json#L"]').count(),2);
+  assert.match(await text('#detail-content'),/5\.5 g/);
+  console.log('PASS radio hardware and pinned registry references');
+  await page.keyboard.press('Escape');
   await page.fill('#global-search-input','MTR-1048');
   await page.locator('.browse-item-name').filter({hasText:'ECO II'}).first().click();
   const choice = page.locator('.variant-options a').filter({hasText:'1300KV'});

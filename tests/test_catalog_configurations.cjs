@@ -8,7 +8,7 @@ function input(pid, extra={}) {
   const r = parts[pid];
   const [weight_g,nested] = r.weight_g.prior;
   const [price_usd,approx_price] = r.price_usd?.prior || [19,19];
-  return {pid, name:r.name, link:r.listing, weight_g, schema_data:{weight_g:nested},
+  return {pid, name:r.name, link:r.listing, ...r.hardware?.expected, weight_g, schema_data:{weight_g:nested},
     price_usd, approx_price, ndaa_compliant:true, ...extra};
 }
 function staged(...items) {
@@ -93,4 +93,64 @@ test('board versions, packages and complete sets select the documented mass', ()
   assert.equal(byId('RCV-1161').weight_g,2*23.5);
   assert.equal(byId('VTX-1049-O4PRO').weight_g,536+32);
   assert.equal(byId('VTX-1049-O4').catalog_review.weight_g.references.length,2);
+});
+
+test('radio profiles distinguish registry hardware, integrated radios and directory products', () => {
+  const ids = Object.keys(parts).filter(id=>parts[id].hardware);
+  const rows = staged(...ids.map(id=>input(id)));
+  const index = new Map(rows.map(p=>[p.pid,p]));
+  const original = ids.map(id=>index.get(id));
+  assert.equal(original.length,229);
+  const registry = original.filter(p=>p.catalog_hardware.registry);
+  assert.equal(new Set(registry.map(p=>p.catalog_hardware.target)).size,207);
+  assert.equal(registry.filter(p=>p.catalog_hardware.official).length,151);
+  for (const p of original) {
+    const h = p.catalog_hardware;
+    if (h.target) assert.match(h.registry,/\/blob\/[a-f0-9]{40}\/targets\.json#L\d+$/);
+    if (h.alias) assert.equal(index.get(h.alias).catalog_hardware.alias,p.pid);
+    if (['generic','integrated','directory'].includes(h.kind)) assert.equal(values.weight(p),null);
+  }
+  assert.equal(registry.filter(p=>p.catalog_hardware.kind==='generic').length,35);
+  assert.equal(registry.filter(p=>p.catalog_hardware.kind==='integrated').length,16);
+  assert.match(index.get('TX-MAFIA-RADIOMAS-tx16s').catalog_hardware.model,/TX16S MK2/);
+  assert.equal(index.get('RX-MAFIA-RADIOMAS-br3').weight_g,5.5);
+  const ep = index.get('RX-MAFIA-HAPPYMOD-ep');
+  assert.equal(ep.weight_g,null);
+  assert.deepEqual(ep.variant_ids.map(id=>index.get(id).weight_g),[.42,.44,.41,.44]);
+  for (const id of ep.variant_ids) assert.deepEqual(index.get(id).catalog_hardware,ep.catalog_hardware);
+  const snapshot = structuredClone(rows);
+  staged(...rows);
+  assert.deepEqual(rows,snapshot);
+});
+
+test('changed hardware cannot inherit a mass, registry link, band correction or configuration', () => {
+  for (const id of ['RX-MAFIA-IFLIGHT-dual500','RX-MAFIA-HAPPYMOD-ep']) {
+    for (const key of Object.keys(parts[id].hardware.expected)) {
+      const items = staged(input(id,{[key]:'changed',frequency:'500 MHz (non-standard)',frequency_ghz:.9}));
+      assert.equal(items.length,1);
+      assert.equal(items[0].catalog_hardware,undefined);
+      assert.equal(items[0].weight_g,null);
+      assert.equal(items[0].frequency,'500 MHz (non-standard)');
+    }
+  }
+  const [a,b,c] = staged(input('RX-MAFIA-FLASHTEC-se4',{frequency:'400 MHz (non-standard)',
+    frequency_ghz:.9,tags:['dual_band','non_standard_freq']}),
+    input('RX-MAFIA-IFLIGHT-dual500',{frequency:'500 MHz (non-standard)',frequency_ghz:.9}),
+    input('RX-MAFIA-FLASHTEC-ft_se4',{frequency:'new observation',frequency_ghz:1.2}));
+  assert.equal(a.frequency,'Dual Band (900/2400)');
+  assert.equal(a.frequency_ghz,undefined);
+  assert.deepEqual(a.tags,['dual_band']);
+  assert.equal(b.frequency,'900 MHz');
+  assert.equal(c.frequency,'new observation');
+  assert.equal(c.frequency_ghz,1.2);
+});
+
+test('component masses and assembly citations follow the documented hardware scope', () => {
+  const [fc,stack,bundle,imu] = staged(...['FC-1028','STK-1027','VTX-1007','SENS-0020'].map(id=>input(id)));
+  assert.equal(stack.weight_g,fc.weight_g+13.4);
+  assert.deepEqual(stack.catalog_references,[fc.catalog_review.weight_g.source]);
+  assert.equal(bundle.weight_g,83+9.5+15.4);
+  assert.match(bundle.catalog_references[0],/walksnail-avatar-vrx\.html/);
+  assert.equal(imu.weight_g,null);
+  assert.equal(imu.catalog_review.weight_g.status,'limit');
 });
