@@ -21,8 +21,10 @@ Known page structure (as of 2026-04):
   DIU Framework page (diu.mil/blue-uas) uses Webflow CMS.
   Framework component entries are in Webflow collection-item divs.
 
-Status: PRODUCTION-READY. parse() handles both JSON-in-script and
-HTML-table formats. Falls back gracefully when DOM is JS-only.
+Status: BLOCKED for unattended collection. The DCMA host currently has an
+incomplete public TLS chain, and the direct ServiceNow portal disallows all
+robots. Keep the last-known-good artifact until DCMA provides a sanctioned
+export/API or explicit permission. Do not disable TLS or robots enforcement.
 """
 
 from __future__ import annotations
@@ -53,7 +55,9 @@ class BlueUASMiner(BaseMiner):
     # ── URL list ────────────────────────────────────────────────────────────
 
     def targets(self) -> Iterable[str]:
-        # Primary: DCMA Blue UAS list
+        # Primary: DCMA Blue UAS list. Transport or robots failure is expected
+        # to fail this source closed; do not use verify=False or the direct
+        # ServiceNow portal while its robots policy disallows collection.
         yield "https://bluelist.dcma.mil"
         yield "https://bluelist.dcma.mil/BlueList/PublicView"
         # DIU landing page — links to DCMA + Framework component list

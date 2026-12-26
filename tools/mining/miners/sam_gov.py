@@ -13,7 +13,9 @@ Mining current drone solicitations gives Forge real-time signal on:
 US Government public domain data with a sanctioned public API.
 Requires free SAM_GOV_API_KEY from api.sam.gov.
 
-Status: PRODUCTION-READY. Awaiting SAM_GOV_API_KEY in Ai-Project secrets.
+Status: BLOCKED until SAM_GOV_API_KEY is configured in the droneclear_Forge
+repository's Actions secrets. The documented title/pagination contract is unit
+validated, but authenticated live behavior has not yet been proven.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ import json
 import os
 from pathlib import Path
 from typing import Iterable
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -35,6 +38,17 @@ class SamGovMiner(BaseMiner):
     Docs: https://open.gsa.gov/api/get-opportunities-public-api/
     """
 
+    PAGE_SIZE = 100
+    MAX_PAGES_PER_QUERY = 10
+
+    def __init__(self, config: MinerConfig):
+        super().__init__(config)
+        self._seen: set[str] = set()
+        self._pagination_targets: list[str] = []
+        self._pagination_seen: set[str] = set()
+        self._window_start: str | None = None
+        self._window_end: str | None = None
+
     @classmethod
     def default_config(cls) -> MinerConfig:
         return MinerConfig(
@@ -44,9 +58,6 @@ class SamGovMiner(BaseMiner):
             user_agent="ForgeMinerBot/0.1 (+https://uas-forge.com; research@droneclear.ai)",
             respect_robots=True,
         )
-
-    # Deduplicate across keyword queries within a single run
-    _seen: set = set()
 
     # Search keywords — ordered roughly by signal quality
     UAS_KEYWORDS = [
@@ -69,29 +80,97 @@ class SamGovMiner(BaseMiner):
             self.log.warning("SAM_GOV_API_KEY not set — skipping sam.gov miner")
             return
 
-        from datetime import datetime, timedelta
-        end   = datetime.utcnow().strftime("%m/%d/%Y")
-        start = (datetime.utcnow() - timedelta(days=60)).strftime("%m/%d/%Y")
+        self._seen.clear()
+        self._pagination_targets.clear()
+        self._pagination_seen.clear()
+        self._set_date_window()
 
-        for kw in self.UAS_KEYWORDS:
-            yield (
-                f"{self.config.base_url}/opportunities/v2/search"
-                f"?limit=100&postedFrom={start}&postedTo={end}"
-                f"&q={kw.replace(' ', '+')}"
-                f"&api_key={key}"
-            )
+        for keyword in self.UAS_KEYWORDS:
+            url = self._search_url(keyword, offset=0)
+            self._pagination_seen.add(url)
+            yield url
+
+        cursor = 0
+        while cursor < len(self._pagination_targets):
+            yield self._pagination_targets[cursor]
+            cursor += 1
+
+    def _search_url(self, keyword: str, offset: int) -> str:
+        key = os.environ.get("SAM_GOV_API_KEY", "")
+        if not key:
+            raise RuntimeError("SAM_GOV_API_KEY is required")
+
+        if self._window_start is None or self._window_end is None:
+            self._set_date_window()
+        params = {
+            "limit": self.PAGE_SIZE,
+            "offset": offset,
+            "postedFrom": self._window_start,
+            "postedTo": self._window_end,
+            "title": keyword,
+            "api_key": key,
+        }
+        return (
+            f"{self.config.base_url}/opportunities/v2/search?"
+            f"{urlencode(params)}"
+        )
+
+    def _set_date_window(self) -> None:
+        from datetime import UTC, datetime, timedelta
+
+        now = datetime.now(UTC)
+        self._window_end = now.strftime("%m/%d/%Y")
+        self._window_start = (now - timedelta(days=60)).strftime("%m/%d/%Y")
 
     def parse(self, url: str, body: str) -> Iterable[Record]:
         try:
             j = json.loads(body)
         except json.JSONDecodeError:
-            self.log.warning(f"not JSON: {url}")
+            self.log.warning(f"not JSON: {self._safe_url(url)}")
             return
 
-        total = j.get("totalRecords", 0)
-        self.log.debug(f"SAM.gov: {total} total for {url.split('q=')[1].split('&')[0]}")
+        query = parse_qs(urlparse(url).query)
+        title_query = query.get("title", [""])[0]
+        if not title_query:
+            raise ValueError("SAM.gov target is missing a title query")
+        try:
+            total = int(j["totalRecords"])
+            opportunities = j["opportunitiesData"]
+            offset = int(query.get("offset", ["0"])[0])
+            limit = int(query.get("limit", [str(self.PAGE_SIZE)])[0])
+            response_offset = int(j["offset"])
+            response_limit = int(j["limit"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("SAM.gov response has invalid pagination metadata")
+        if total < 0 or offset < 0 or limit <= 0:
+            raise ValueError("SAM.gov pagination metadata is out of range")
+        if response_offset != offset or response_limit != limit:
+            raise ValueError("SAM.gov response pagination does not match request")
+        if not isinstance(opportunities, list):
+            raise ValueError("SAM.gov opportunitiesData must be a list")
+        expected_count = min(limit, max(0, total - offset * limit))
+        if len(opportunities) != expected_count:
+            raise ValueError(
+                "SAM.gov returned a short or oversized page before completion"
+            )
+        self.log.debug(f"SAM.gov: {total} total for title={title_query!r}")
 
-        for opp in j.get("opportunitiesData", []):
+        next_offset = offset + 1
+        next_page = next_offset
+        records_through_page = offset * limit + len(opportunities)
+        if total > records_through_page:
+            if next_page >= self.MAX_PAGES_PER_QUERY:
+                raise ValueError(
+                    f"SAM.gov pagination cap reached for title={title_query!r}; "
+                    f"reported total={total}"
+                )
+            elif title_query:
+                next_url = self._search_url(title_query, offset=next_offset)
+                if next_url not in self._pagination_seen:
+                    self._pagination_seen.add(next_url)
+                    self._pagination_targets.append(next_url)
+
+        for opp in opportunities:
             notice_id = opp.get("noticeId") or opp.get("id", "")
             if not notice_id or notice_id in self._seen:
                 continue
@@ -119,7 +198,7 @@ class SamGovMiner(BaseMiner):
                     "awardee": (award.get("awardee") or {}).get("name"),
                     "award_date": award.get("date"),
                 },
-                meta={"matched_query": url.split("q=")[1].split("&")[0] if "q=" in url else url},
+                meta={"matched_query": title_query},
             )
 
     def is_relevant(self, record: Record) -> bool:

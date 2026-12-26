@@ -26,6 +26,17 @@
   intelligence runs. The generic orchestrator no longer exposes a raw-only
   Pilot mode, preventing green runs with only gitignored output or duplicate
   Pilot fetches during broad runs.
+- Repair the shared miner transport boundary: curl-cffi failures now use the
+  correct exception hierarchy, exhausted targets do not abort later sources,
+  robots policies are enforced per origin and across redirects, unknown robots
+  policy fails closed, and credential-bearing query values cannot reach logs.
+- Update RotorBuilds for its canonical pagination and current `plist-*` DOM,
+  honor the observed 10-second crawl delay, and hard-bound health runs to one
+  index request plus the requested number of build attempts. Update SAM.gov to
+  use the documented `title` search and page-index pagination while redacting
+  its required API key. Blue UAS and DIYFPV remain explicitly blocked rather
+  than bypassing source policy; their existing empty artifacts are not promoted
+  as successful fresh collections.
 
 ## 2026-10-08 — Recorder 1.3.1 terminal-sharing guidance
 
