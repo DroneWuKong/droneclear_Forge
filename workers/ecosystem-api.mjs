@@ -361,6 +361,8 @@ async function transitionRecord(env, principal, organizationId, kind, recordId, 
   const publishAction = ['publish', 'withdraw'].includes(action);
   const admission = await requireMember(env, organizationId, principal, publishAction ? ['OWNER', 'ADMIN'] : ['OWNER', 'ADMIN', 'EDITOR'], publishAction ? 'catalog:publish' : 'catalog:write');
   if (admission.error) return admission.error;
+  // Catalog write access permits draft edits. Review decisions require a person.
+  if (principal.kind === 'SERVICE') return response(403, { error: 'Catalog review and publication require a signed-in user.' });
   const config = kind === 'products'
     ? { table: 'ecosystem_product_revisions', id: 'product_id', label: 'product revision', revisioned: true, currentBy: 'product_id' }
     : kind === 'boms'
