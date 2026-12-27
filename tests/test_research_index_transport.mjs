@@ -83,6 +83,38 @@ test('expanding shared fields restores merchant detail, search order and origina
   assert.throws(()=>ask.expandResearch({...wire,layout:'other'}),/layout/);
 });
 
+test('expanded supplier catalogs share repeated search fragments without changing text or option pricing',()=>{
+  const offer = {
+    supplier_id:'SHOP',offer_id:'SO-CATALOG',identity:{name:'Tête & poignée 5 mm',sku:'CZ-802'},
+    price:{amount:'12.95',amount_max:'33.40',currency:'EUR'},availability:{status:'preorder'},
+    observed_at:'2026-12-26',expires_at:'2026-12-29',source_url:'https://store.test/kit/tete-poignee?lang=it&pack=2'
+  };
+  const example=fixture();
+  example.records.push(...ask.supplierRecords({suppliers:[{id:'SHOP',name:'Fixture'}]}, {offers:[offer]}, {changes:[]}).map(ask.compactRecord));
+  const item=example.records.at(-1);
+  const prefix=ask.normalize(item.title+' '+item.summary);
+  const suffix=' '+[item.sourceUrl,item.sourceUrl,item.title,item.summary,'sku cz 802 truncated produc'].map(ask.normalize).join(' ');
+  item.searchText=prefix+suffix;
+  const older=JSON.parse(JSON.stringify(example));
+  const packed=JSON.parse(JSON.stringify(ask.packResearch(example)));
+  assert.equal(packed.layout,'shared-record-fields-v2');
+  assert.ok(packed.records.at(-1).fields[6].length<suffix.length/2);
+  assert.deepEqual(ask.expandResearch(packed),older);
+  for (const query of ['q=CZ-802','q=tete&record_type=supplier_offer','record=supplier_offer:SO-CATALOG']) {
+    const params=new URLSearchParams(query);
+    assert.deepEqual(ask.projectResearch(packed,params),ask.projectResearch(older,params));
+  }
+
+  // A cached v1 snapshot has a literal tail, even when it contains token
+  // letters. Keep irregular or non-normalized search terms literal in v2 too.
+  const literal=' UST — literal';
+  item.searchText=prefix+literal;
+  assert.deepEqual(ask.expandResearch(ask.packResearch(example)),example);
+  const legacy={...packed,layout:'shared-record-fields-v1',records:[packed.records.at(-1)]};
+  legacy.records[0].fields[6]=literal;
+  assert.deepEqual(ask.expandResearch(legacy).records,[item]);
+});
+
 test('legacy plain index retains its API shape after confirming the manifest is absent',async()=>{
   const index=fixture();let calls=0;
   const response=await worker.fetch(new Request('https://site.test/api/data?type=research_index&q=Shahed'),{ASSETS:{fetch:async request=>{
