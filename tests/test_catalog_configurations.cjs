@@ -51,6 +51,25 @@ test('each option has a stable identity, independent values and review evidence'
   assert.deepEqual(staged(...items),snapshot);
 });
 
+test('only the documented XT-32 payload with the Sony camera uses the installed system mass', () => {
+  const pid='LDR-MFR-Inertial-RESEPI-LITE-XT-32';
+  const [payload,scanner,camera]=staged(input(pid));
+  assert.equal(values.weight(payload),1700);
+  assert.equal(payload.schema_data.weight_g,1700);
+  assert.equal(values.weight(scanner),1300);
+  assert.equal(values.weight(camera),1700);
+  assert.deepEqual(payload.variant_ids,[pid+'-LIDAR',pid+'-CAM']);
+  assert.deepEqual(payload.catalog_review.weight_g.prior,[920,206]);
+  assert.equal(payload.catalog_conflicts,undefined);
+  for (const change of [{camera_model:null},{camera_mp:5},{camera_type:'thermal'},
+      {scanner_model:'XT-32M2X'},{payload_system:false},{scanner_channels:16},{manufacturer:'other'}]) {
+    const [stale]=staged(input(pid,change));
+    assert.equal(values.weight(stale),null);
+    assert.deepEqual(stale.catalog_conflicts.weight_g,[920,206]);
+    assert.equal(stale.catalog_identifiers,undefined);
+  }
+});
+
 test('stale identities or observations never assign options or outdated prices', () => {
   for (const extra of [{name:'other revision'},{link:'https://example.com/other'},{weight_g:10001}])
     assert.equal(staged(input('MTR-1048',extra)).length,1);

@@ -28,13 +28,21 @@ function configurations(parent, entry, reviewed_on, category) {
   const validUrl = s => /^https:\/\/[^/]+\/[^\s?#]+$/.test(s);
   if (!references.every(validUrl)) throw Error('Invalid reference for ' + parent.pid);
   if (references.length) parent.catalog_references = references;
-  // A mixed family has no common mass. The retailer may identify one
-  // configuration in the bill of materials for a specific SKU and GTIN.
+  // A mixed family needs a verified retail kit or an explicit payload
+  // specification that matches the reviewed scanner and camera together.
   const mass = entry.weight_g.value;
   const listed = group.listed_option;
   if (listed != null || (mass != null && options.some(o => o.weight_g !== mass))) {
     const match = options.find(o => o.id === listed);
-    if (!parent.catalog_identifiers?.sku || !parent.catalog_identifiers.gtin ||
+    const codes = parent.catalog_identifiers;
+    const expected = entry.identifiers?.expected;
+    const cameraPayload = listed === 'CAM' && parent.payload_system === true &&
+      codes?.model === model && parent.name === model && codes.reference === entry.identifiers?.reference &&
+      parent.scanner_model && parent.scanner_model === expected?.scanner_model &&
+      parent.camera_model && parent.camera_model === expected.camera_model &&
+      parent.camera_type === 'RGB' && parent.camera_type === expected.camera_type &&
+      parent.camera_mp > 0 && parent.camera_mp === expected.camera_mp;
+    if ((!(codes?.sku && codes.gtin) && !cameraPayload) ||
         !match || mass == null || match.weight_g !== mass || parent.weight_g !== mass) {
       throw Error('Invalid listed configuration for ' + parent.pid);
     }
