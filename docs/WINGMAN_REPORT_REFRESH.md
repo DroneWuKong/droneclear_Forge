@@ -16,3 +16,13 @@ Use authenticated POST requests to `/api/wingman/report` with the existing owner
 - To verify background operation after publication, check the read-only response for a new report ID and a scheduled trigger before sending chat requests. A subsequent unchanged check should retain that ID.
 
 Ask Wingman to “Show me the latest intelligence report” to read the saved executive summary directly. This uses the same authorized freshness check and needs no second model call. A shared chat budget error or an uncited unavailable response can also show the saved summary. Wingman labels this display separately, renders the text literally and excludes it from subsequent model history.
+
+## Model accounting and failover
+
+The owner budget resets at midnight UTC. All providers share ceilings of 500,000 tokens per day, 200 requests per day and 20 requests per minute. The service reserves input bytes plus maximum output tokens before contacting a provider. Successful responses with valid usage replace that estimate with the provider's token count. Missing usage, provider failures and unsettled requests retain the estimate. Upgrading preserves all charges already recorded for the current UTC day. Token counts are a usage control. Financial cost depends on model, input and output mix, and provider billing terms.
+
+General chat, Groq, and automatic report refresh each have 50,000 tokens and 10 daily calls protected within the total. Each group can also use common capacity. The server assigns the group. Only the automatic standard report path can use refresh capacity. A Codex capacity denial can trigger a shared Groq request when the budget service explicitly confirms room. The Groq proxy reserves its own usage before sending. Global limits, refusals, malformed input and authentication failures stop the request.
+
+An authenticated POST to `/api/wingman/budget` returns counters and the UTC reset time. The total includes any conservative charges. Measured tokens reflect only successful settlements. This endpoint never resets the counter or exposes prompts or reservation identifiers.
+
+Report questions prioritize the authenticated executive summary in both model prompts. For an uncited report response, Groq can make one additional metered attempt using the same evidence and question. An explicit request to display the report still opens the saved summary directly.

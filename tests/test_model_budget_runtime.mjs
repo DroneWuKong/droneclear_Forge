@@ -11,7 +11,7 @@ test('SQLite budget serializes concurrent reservations and survives a runtime re
   const source = `export { ModelBudget } from './workers/model-budget.mjs';
     export default { async fetch(req,env) {
       const stub=env.MODEL_BUDGET.get(env.MODEL_BUDGET.idFromName('runtime-test'));
-      return Response.json(await stub.reserve({units:16384}));
+      return Response.json(await stub.reserve({units:26000}));
     }};`;
   const bundled = await build({ stdin: { contents:source, resolveDir:fileURLToPath(new URL('..',import.meta.url)) }, bundle:true, format:'esm', platform:'browser', external:['cloudflare:workers'], write:false });
   const directory = await mkdtemp(join(tmpdir(),'patterns-budget-test-'));
@@ -116,5 +116,41 @@ test('scheduled Worker posts its single-use ticket on workerd and rejects redire
     assert.equal((await run()).state,'current');
     assert.match((await run()).error,/HTTP 307/);
     assert.deepEqual(calls,Array(2).fill(['POST','https://uas-forge.com/api/wingman/report/refresh',true,false]));
+  } finally {await runtime.dispose();}
+});
+
+test('real Worker responses settle shared reservations once using upstream usage only',async()=>{
+  const source=`export { ModelBudget } from './workers/model-budget.mjs';
+    import codex from './workers/codex-proxy.js';
+    import groq from './workers/groq-proxy.js';
+    import {readModelBudget} from './workers/proxy-policy.mjs';
+    export default {async fetch(req,env) {
+      const path=new URL(req.url).pathname;
+      return path==='/budget' ? readModelBudget(req,env) : (path==='/groq'?groq:codex).fetch(req,env);
+    }};`;
+  const bundle=await build({stdin:{contents:source,resolveDir:fileURLToPath(new URL('..',import.meta.url))},
+    bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],write:false});
+  let incomplete=false;
+  const runtime=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,
+    compatibilityDate:'2026-09-09',durableObjects:{MODEL_BUDGET:{className:'ModelBudget',useSQLite:true}},
+    bindings:{WINGMAN_PROXY_SECRET:'fixture',OPENAI_API_KEY:'fake',GROQ_API_KEY:'fake'},
+    outboundService:async req=>req.url.includes('groq.com')
+      ? Response.json({choices:[{message:{content:'Answer'}}],usage:incomplete?{}:{prompt_tokens:80,completion_tokens:11,total_tokens:91}})
+      : Response.json({status:'completed',output:[{content:[{type:'output_text',text:'Answer'}]}],
+        usage:{input_tokens:125,output_tokens:77,total_tokens:202}})}));
+  const call=async path=>(await runtime.dispatchFetch('https://local.test/'+path,{method:'POST',headers:{'X-Proxy-Secret':'fixture'},
+    body:JSON.stringify({pool:'refresh',usage:{total_tokens:1},messages:[{role:'user',content:'hello'}]})})).json();
+  try {
+    assert.equal((await call('budget')).limits.units,500000);
+    const [primary,backup]=await Promise.all([call('codex'),call('groq')]);
+    assert.equal(primary.text,'Answer');assert.equal(backup.choices[0].message.content,'Answer');
+    const result=await call('budget');
+    assert.equal(result.requests,2);assert.equal(result.settled,2);assert.equal(result.units,293);
+    assert.equal(result.groups.chat.units,202);assert.equal(result.groups.groq.units,91);
+    assert.equal(result.groups.refresh,undefined);
+    incomplete=true;
+    await call('groq');
+    const missing=await call('budget');
+    assert.equal(missing.settled,2);assert.ok(missing.units>1293);
   } finally {await runtime.dispose();}
 });

@@ -1,4 +1,4 @@
-import { authorize, json, PROXY_HEADERS, readBoundedJson, outputLimit, allowedModel, reserve } from './proxy-policy.mjs';
+import { authorize, json, PROXY_HEADERS, readBoundedJson, outputLimit, allowedModel, reserve, settleUsage } from './proxy-policy.mjs';
 export default {
   async fetch(req, env) {
     const denied = await authorize(req, env);
@@ -29,11 +29,12 @@ export default {
       }
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
       const headers = { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY };
-      const limited = await reserve(env, inputUnits, tokens);
-      if (limited) return limited;
+      const reservation = await reserve(env, inputUnits, tokens, 'chat');
+      if (reservation instanceof Response) return reservation;
       let upstream;
-      try { upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outbound), signal: AbortSignal.timeout(30000) }); }
+      try { upstream = await fetch(url, { method: 'POST', redirect:'manual', headers, body: JSON.stringify(outbound), signal: AbortSignal.timeout(30000) }); }
       catch { return json({ error: 'Provider unavailable' }, 502); }
+      await settleUsage(reservation,upstream,'gemini');
       return new Response(upstream.body, { status: upstream.status, headers: PROXY_HEADERS });
     } catch (error) { return json({ error: error.message || 'Invalid request' }, 400); }
   },
