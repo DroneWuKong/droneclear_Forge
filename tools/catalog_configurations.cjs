@@ -63,6 +63,12 @@ function configurations(parent, entry, reviewed_on, category) {
         (hasWindings && !positive(kv)) || (hasSizes && !positive(inches)) ||
         (option.price_usd != null && !positive(option.price_usd)))
       throw Error('Invalid catalog option ' + pid);
+    // A carrier or module can have a different maker from its processor.
+    const manufacturer = option.manufacturer ?? parent.manufacturer;
+    if (option.manufacturer != null && (!parent.catalog_identifiers?.model ||
+        typeof manufacturer !== 'string' || !manufacturer.trim() ||
+        !option.source || !references.includes(option.source)))
+      throw Error('Unverified configuration manufacturer for ' + pid);
     const note = weight_g === null ? 'No verified mass for this configuration.' : basis;
     const evidence = {reviewed_on, weight_g:{
       source, note, reviewed_on, ...(references.length ? {references} : {}), status:weight_g === null ? 'no_value' : 'supported'
@@ -74,7 +80,7 @@ function configurations(parent, entry, reviewed_on, category) {
       source:entry.price_usd.source, note:'Listed USD offer for this option.', reviewed_on, status:'supported'
     };
     return {
-      pid, name:model+' — '+label, category:parent.category || category, manufacturer:parent.manufacturer,
+      pid, name:model+' — '+label, category:parent.category || category, manufacturer,
       link:source,
       ...(parent.catalog_hardware && {catalog_hardware:parent.catalog_hardware}),
       ...(parent.hardware_revision ? {hardware_revision:parent.hardware_revision} : {}),

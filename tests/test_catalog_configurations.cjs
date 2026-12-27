@@ -2057,3 +2057,34 @@ test('the archived DAKE 900RX identifies just the original detachable-antenna re
     assert.equal(unknown.catalog_hardware,undefined);
   }
 });
+
+test('accelerator and compute weights follow the installed board and cooling assembly', () => {
+  const [ara, card, cooled, nxp, chip, rb, main, som, kit] = stagedFamilies();
+  for (const family of [ara, rb]) {
+    assert.equal(values.weight(family),null);
+    assert.deepEqual(family.catalog_conflicts.weight_g,parts[family.pid].weight_g.prior);
+    for (const drift of [{manufacturer:'other'}, {category:'other'}, {name:'other'}]) {
+      const [changed] = staged(input(family.pid,drift));
+      assert.equal(changed.variant_ids,undefined);
+      assert.equal(values.weight(changed),null);
+    }
+  }
+  assert.deepEqual([card,cooled,nxp,chip,main,som,kit].map(p=>values.weight(p)),
+    [6.2,71,null,null,24.8,17.7,null]);
+  assert.deepEqual([card,cooled,nxp,chip,main,som,kit].map(p=>p.manufacturer),
+    ['Gateworks','Gateworks','NXP','Kinara','ModalAI','Thundercomm','ModalAI']);
+  assert.match(card.link,/gateworks[.]com\/products/);
+  assert.match(cooled.link,/trac[.]gateworks[.]com/);
+  for (const part of [card,cooled,nxp,chip,main,som,kit]) {
+    assert.equal(values.price(part).amount,null);
+    assert.equal(part.live_price,undefined);
+    assert.equal(part.ai_compute_tops,undefined);
+    assert.equal(part.power_w,undefined);
+    assert.ok(part.catalog_review.weight_g.references.includes(part.link));
+  }
+  function stagedFamilies() {
+    const [a,...modules]=staged(input('AIACCEL-0011'));
+    const [r,...boards]=staged(input('COMP-0015'));
+    return [a,...modules,r,...boards];
+  }
+});
