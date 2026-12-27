@@ -29,7 +29,7 @@
 
   function text(value) { return String(value == null ? '' : value).trim(); }
   function normalize(value) {
-    return text(value).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+    return text(value).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
   }
   function escapeRegex(value) { return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function termPattern(term) {
@@ -497,25 +497,44 @@
     return {...index,layout,records};
   }
 
+  function validateLayout(index) {
+    if (index?.layout && (![layout,'shared-record-fields-v1'].includes(index.layout) || !Array.isArray(index.records))) {
+      throw new Error('Unsupported research layout');
+    }
+  }
+
   function expandResearch(index) {
+    validateLayout(index);
+    return decodeResearch(index, null);
+  }
+
+  // Public pages never return searchText. Keep complete rows for aliases and
+  // subject counts, but only retain the search strings that ranking can use.
+  // null requests the original lossless expansion, [] skips the search layer.
+  function decodeResearch(index, patterns) {
     if (!index?.layout) return index;
-    if (![layout,'shared-record-fields-v1'].includes(index.layout) || !Array.isArray(index.records)) throw new Error('Unsupported research layout');
     const records=index.records.map(row=>{
       if (!Array.isArray(row.fields)) return row;
       const {type,id,key}=row;
       const [title,summary,date,source,sourceUrl,shared,suffix,refs,extra]=row.fields;
       const citations=typeof refs==='string'
         ? [{url:sourceUrl,title,source:type==='article'?source:'',date,kind:refs}] : refs;
-      const tail=shared && index.layout===layout ? restoreSearchTail(suffix,sourceUrl,summary,title) : suffix;
+      let searchText='';
+      if (!patterns || patterns.length) {
+        const tail=shared && index.layout===layout ? restoreSearchTail(suffix,sourceUrl,summary,title) : suffix;
+        const restored=shared ? normalize(title+' '+summary)+tail : tail;
+        const searchable=patterns && withoutPublisherBoilerplate(restored || '');
+        if (!patterns || patterns.some(re=>re.test(searchable))) searchText=restored;
+      }
       return {type,id,key,title,summary,date,source,sourceUrl,destination:recordUrl(row),
-        datasetDestination:'',searchText:shared ? normalize(title+' '+summary)+tail : tail,citations,...extra};
+        datasetDestination:'',searchText,citations,...extra};
     });
     const {layout:ignored,...snapshot}=index;
     return {...snapshot,records};
   }
 
   function projectResearch(index, params, policyContext) {
-    index = expandResearch(index);
+    validateLayout(index);
     if (!index || index.schema_version !== 1 || !Array.isArray(index.records)) throw new Error('Research index missing or incompatible');
     const query = text(params.get('q')).slice(0, 240);
     const type = text(params.get('record_type'));
@@ -540,16 +559,18 @@
       policy_receipt:{...policyReceipt,applied:false}, meta:index.meta, counts:index.counts,
       query:{q:query, record_type:type || 'all', limit, offset,
         ...(scope ? {scope} : {})}, records:[]};
+    if (!id && params.get('view') === 'summary') return base;
+    const terms = query && !id ? queryTerms(query) : [];
+    index = decodeResearch(index, terms.map(termPattern));
     if (id) {
       const matches = index.records.filter(record => recordKey(record) === id || `${record.type}:${record.id}` === id);
       return {...base, record_status:matches.length === 1 ? 'found' : matches.length ? 'ambiguous' : 'missing', records:matches.length === 1 ? matches.map(visible) : []};
     }
-    if (params.get('view') === 'summary') return base;
     let records = index.records.filter(record => !type || type === 'all' || record.type === type);
     if(scope) records=records.filter(record=>record.type==='article' && (scope!=='uas' || isUasArticle(record)));
     const after = parseDate(params.get('after'));
     if (after) records = records.filter(record => dateSortValue(recordSourceDate(record)) >= after.getTime());
-    if (query && !queryTerms(query).length) return {...base, total_matches:0, ranked:[]};
+    if (query && !terms.length) return {...base, total_matches:0, ranked:[]};
     if (!query) {
       records.sort((a,b) => {
         if(scope){const priority={reported:0,future:1,unknown:2};const order=priority[sourceDateStatus(a,index.meta?.generated_at)]-priority[sourceDateStatus(b,index.meta?.generated_at)];if(order)return order;}

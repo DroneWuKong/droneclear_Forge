@@ -83,6 +83,25 @@ test('expanding shared fields restores merchant detail, search order and origina
   assert.throws(()=>ask.expandResearch({...wire,layout:'other'}),/layout/);
 });
 
+test('packed pages retain search matches, aliases and detail without changing the shared snapshot',()=>{
+  const index=fixture();
+  const boilerplate='the information portal for unmanned air system traffic management utm and counter uas c uas systems';
+  index.records[0].searchText='dr'+boilerplate+'one';
+  index.records[1].searchText='separate words';
+  index.records[1].sourceUrl=index.records[0].sourceUrl;
+  index.records[2].searchText+=' archive only';
+  const packed=JSON.parse(JSON.stringify(ask.packResearch(index)));
+  const before=structuredClone(packed);
+  for(const query of ['view=summary','q=drone','q=archive+Shahed&limit=1&offset=1',
+    'q=only&record_type=article','scope=uas','record=article:3&view=summary','q=missing']) {
+    const params=new URLSearchParams(query);
+    assert.deepEqual(ask.projectResearch(packed,params),ask.projectResearch(index,params),query);
+  }
+  assert.equal(ask.projectResearch(packed,new URLSearchParams('q=drone')).total_matches,1);
+  assert.deepEqual(packed,before);
+  assert.throws(()=>ask.projectResearch({...packed,layout:'unknown'},new URLSearchParams('view=summary')),/layout/);
+});
+
 test('expanded supplier catalogs share repeated search fragments without changing text or option pricing',()=>{
   const offer = {
     supplier_id:'SHOP',offer_id:'SO-CATALOG',identity:{name:'Tête & poignée 5 mm',sku:'CZ-802'},
