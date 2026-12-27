@@ -1657,3 +1657,17 @@ test('original SkyStars KO boards share a mass while keeping their continuous ra
     assert.equal(values.weight(result[0]),null);
   }
 });
+
+test('ROMA F5 mount masses follow the exact spare and exclude the HD antenna mount', () => {
+  const [air, standard, hd] = staged(input('FRM-1222'), input('FRM-1228'), input('FRM-1227'));
+  for (const [part, code, grams] of [[air, 'JH60098', 5.3], [standard, 'JH60097', 5.2]]) {
+    assert.equal(part.weight_g, grams);
+    assert.equal(part.schema_data.weight_g, grams);
+    assert.ok(part.hardware_revision.includes(code));
+    assert.deepEqual(part.catalog_review.weight_g.prior, parts[part.pid].weight_g.prior);
+    assert.equal(part.catalog_review.weight_g.source, 'https://www.diatone.us/products/diatone-roma-f5-freestyle-multirotors-accessories');
+    assert.equal(part.catalog_conflicts, undefined);
+  }
+  assert.equal(hd.weight_g, null);
+  assert.deepEqual(hd.catalog_conflicts.weight_g, parts['FRM-1227'].weight_g.prior);
+});
