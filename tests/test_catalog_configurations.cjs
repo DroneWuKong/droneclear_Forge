@@ -656,14 +656,39 @@ test('kit layouts and lead lengths stay attached to the selected hardware', () =
   assert.equal(large.frame_size_in,5.5);
   assert.match(large.catalog_review.weight_g.note,/hardware/);
 
-  const [lpd,k2000,k2450,k2650] = staged(input('MTR-1009'));
-  assert.deepEqual([lpd,k2000,k2450,k2650].map(values.weight),[null,33.5,33.5,null]);
-  assert.notEqual(k2000.link,k2450.link);
-  assert.equal(k2650.catalog_review.weight_g.status,'no_value');
   const [motor,k1300,k1700] = staged(input('MTR-1074'));
   assert.deepEqual([motor,k1300,k1700].map(values.weight),[47.3,47.3,47.3]);
   assert.deepEqual(motor.catalog_review.weight_g.prior,[65,25]);
   assert.match(k1700.catalog_review.weight_g.note,/20 cm/);
+});
+
+test('BrotherHobby masses include the original leads and keep the winding evidence separate', () => {
+  for (const [pid,grams,windings] of [
+    ['MTR-1009',33.5,[2000,2450,2650]],
+    ['MTR-1015',33.8,[1750,1920,2500]]
+  ]) {
+    const [family,...motors] = staged(input(pid));
+    assert.deepEqual(family.catalog_review.weight_g.prior,parts[pid].weight_g.prior);
+    assert.equal(values.weight(family),grams);
+    assert.equal(family.kv,undefined);
+    assert.deepEqual(motors.map(m=>m.kv),windings);
+    assert.equal(new Set(motors.map(m=>m.link)).size,windings.length);
+    for (const m of motors) {
+      assert.equal(values.weight(m),grams);
+      assert.equal(m.catalog_review.weight_g.status,'supported');
+      assert.match(m.catalog_review.weight_g.note,/160 mm/);
+      assert.equal(m.catalog_review.weight_g.source,m.link);
+      if (m.kv!==2000 && m.kv!==2450)
+        assert.ok(m.link.endsWith('-'+m.kv+'kv/'));
+      assert.equal(values.totals(values.rows([{pid:m.pid,qty:4}],[m])).weight,grams*4);
+    }
+    for (const extra of [{sku:'different'},{manufacturer:'another'},{name:family.name+' V2'}]) {
+      const changed=staged(input(pid,extra));
+      assert.equal(changed.length,1);
+      assert.equal(values.weight(changed[0]),null);
+      assert.deepEqual(changed[0].catalog_conflicts.weight_g,parts[pid].weight_g.prior);
+    }
+  }
 });
 
 test('CubeNode ETH module and PACER winding use exact product identifiers', () => {
