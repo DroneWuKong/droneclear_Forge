@@ -663,6 +663,25 @@ a.brief-source-chip:hover{color:var(--text-s);border-color:var(--border-hi)}
 
   <!-- PROCUREMENT PANEL -->
   <div class="panel" id="panel-procurement">
+    <section id="eu-notices" aria-label="EU procurement notices" style="background:var(--surface);border-radius:10px;padding:12px;margin-bottom:14px">
+      <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-bottom:8px">
+        <h3 style="font:600 13px var(--font)">EU procurement notices <span id="eu-count"></span></h3>
+        <a href="/intel/feed/?tab=solicitations&amp;source=eu" style="color:var(--cyan);font-size:12px">Search EU notices →</a>
+        <a href="#sam-notices" style="color:var(--cyan);font-size:12px">SAM.gov ↓</a>
+      </div>
+      <div id="eu-modes" style="font:11px var(--mono);color:var(--text-s);margin-bottom:8px"></div>
+      <div class="filter-row" id="eu-filters" style="display:none">
+        <input type="search" class="search-bar" id="eu-search" aria-label="Search EU notices" placeholder="Search by title, buyer or notice ID…" oninput="renderEuNotices(PROCUREMENT_DATA)" style="flex:1;min-width:170px;margin:0">
+        <select id="eu-source" aria-label="EU source" onchange="renderEuNotices(PROCUREMENT_DATA)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px">
+          <option value="">All sources</option>
+          <option value="ted">TED</option>
+          <option value="boamp">BOAMP</option>
+          <option value="doev">DÖV</option>
+        </select>
+        <select id="eu-country" aria-label="Buyer country" onchange="renderEuNotices(PROCUREMENT_DATA)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px"></select>
+      </div>
+      <div id="eu-list">Loading EU notices…</div>
+    </section>
     <section id="sam-notices" aria-label="SAM.gov notices" style="background:var(--surface);border-radius:10px;padding:12px;margin-bottom:14px">
       Loading SAM.gov notices…
     </section>
@@ -1613,9 +1632,15 @@ async function loadData() {
     if (d?.summary_only || !Array.isArray(data?.solicitations)) throw new Error('Notices unavailable');
     PROCUREMENT_DATA = data;
     renderSamNotices(data);
+    renderEuNotices(data);
     if (window._FEDERAL_AWARDS) renderProcurement();
     if (activeTab === 'explorer' && _explorerDataset === 'solicitations') explorerLoad();
-  }).catch(()=>{ if (!PROCUREMENT_DATA) renderSamNotices(null); });
+  }).catch(()=>{
+    if (!PROCUREMENT_DATA) {
+      renderSamNotices(null);
+      renderEuNotices(null);
+    }
+  });
 
   // Co-occurrence + canonical parts data (best-effort, fire-and-forget)
   fetch("/static/forge_co_occurrence.json").then(r=>r.ok?r.json():null).then(d=>{
@@ -6218,6 +6243,109 @@ function renderSamNotices(data) {
     ${cards.length > 5 ? `<details><summary style="cursor:pointer">Show ${cards.length-5} earlier notices</summary>${cards.slice(5).join('')}</details>` : ''}`;
 }
 
+const EU_NOTICE_HOSTS = {
+  ted:['ted.europa.eu'],
+  boamp:['boamp.fr','www.boamp.fr'],
+  doev:['oeffentlichevergabe.de']
+};
+const EU_COUNTRIES = {
+  AUT:'Austria', BEL:'Belgium', BGR:'Bulgaria', HRV:'Croatia', CYP:'Cyprus',
+  CZE:'Czechia', DNK:'Denmark', EST:'Estonia', FIN:'Finland', FRA:'France',
+  DEU:'Germany', GRC:'Greece', HUN:'Hungary', IRL:'Ireland', ITA:'Italy',
+  LVA:'Latvia', LTU:'Lithuania', LUX:'Luxembourg', MLT:'Malta', NLD:'Netherlands',
+  POL:'Poland', PRT:'Portugal', ROU:'Romania', SVK:'Slovakia', SVN:'Slovenia',
+  ESP:'Spain', SWE:'Sweden'
+};
+function euNotice(s) {
+  return Object.hasOwn(EU_NOTICE_HOSTS, s.source);
+}
+function euLink(s) {
+  try {
+    const url = new URL(s.url);
+    if (euNotice(s) && EU_NOTICE_HOSTS[s.source].includes(url.hostname) &&
+        url.protocol === 'https:' && !url.port && !url.username && !url.password) return url.href;
+  } catch {}
+  return '';
+}
+function euOpen(s, now) {
+  if (!['tender','participation'].includes(s.stage)) return false;
+  if (s.status && s.status !== 'open') return false;
+  if (/award/i.test(s.type || '') || s.award_date) return false;
+  const due = s.deadline;
+  return /(?:Z|[+-]\d\d:\d\d)$/i.test(due) && Date.parse(due) > now;
+}
+function euResponse(s, now) {
+  if (s.stage === 'review') return 'Check lot deadlines in the notice';
+  if (!euOpen(s, now)) return '';
+  return (s.stage === 'tender' ? 'Tender due ' : 'Participation request due ') + s.deadline;
+}
+function euSourceLinks(s) {
+  return euSources(s).slice(1).map(other=>{
+    const url = euLink(other);
+    return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${esc(other.source_label || other.source.toUpperCase())} ↗</a>` : '';
+  }).filter(Boolean).join(' · ');
+}
+function euCountry(code) {
+  return EU_COUNTRIES[code] || code || '';
+}
+function euCountryOptions(rows) {
+  const countries = [...new Set(rows.map(s=>s.country).filter(Boolean))];
+  return '<option value="">All countries</option>' + countries
+    .sort((a,b)=>euCountry(a).localeCompare(euCountry(b)))
+    .map(code=>`<option value="${esc(code)}">${esc(euCountry(code))}</option>`).join('');
+}
+function euSources(s) {
+  return [s, ...(Array.isArray(s.also_listed) ? s.also_listed.filter(Boolean) : [])];
+}
+function euMatches(s, query) {
+  if (!query) return true;
+  const fields = [s.title, s.agency, s.country, euCountry(s.country), s.type, s.id, s.procedure_id, s.ted_id];
+  for (const listing of euSources(s)) fields.push(listing.source, listing.source_label, listing.notice_id);
+  return fields.join(' ').toLowerCase().includes(query);
+}
+
+function renderEuNotices(data) {
+  const panel = document.getElementById('eu-list');
+  if (!panel) return;
+  if (!data) {
+    panel.textContent = 'EU notices are unavailable. Reload to retry.';
+    return;
+  }
+  const rows = data.solicitations.filter(euNotice);
+  const modes = data.meta?.source_modes || {};
+  const labels = {ted:'TED',boamp:'BOAMP',doev:'DÖV'};
+  document.getElementById('eu-modes').textContent = Object.keys(labels)
+    .filter(key=>modes[key]).map(key=>labels[key]+' · '+modes[key]).join(' / ') || 'EU source status unavailable';
+  const source = document.getElementById('eu-source').value;
+  const country = document.getElementById('eu-country');
+  if (!country.options.length) country.innerHTML = euCountryOptions(rows);
+  const query = document.getElementById('eu-search').value.toLowerCase().trim();
+  const now = Date.now();
+  const matches = rows.filter(s=>
+    (!country.value || country.value===s.country) &&
+    (!source || euSources(s).some(listing=>listing.source===source)) && euMatches(s,query))
+    .sort((a,b)=>String(b.posted_date || '').localeCompare(String(a.posted_date || '')));
+  const open = matches.filter(s=>euOpen(s,now)).length;
+  document.getElementById('eu-count').textContent = `(${matches.length} of ${rows.length} · ${open} open deadlines)`;
+  document.getElementById('eu-filters').style.display = rows.length ? 'flex' : 'none';
+  if (!matches.length) {
+    panel.textContent = rows.length ? 'No EU notices match your filters.' : 'No EU notices in this snapshot.';
+    return;
+  }
+  const cards = matches.map(s=>{
+    const url = euLink(s);
+    const title = esc(s.title || 'Untitled notice');
+    const details = [s.source_label || labels[s.source], s.notice_id, euCountry(s.country), s.agency,
+      s.posted_date && 'Posted ' + String(s.posted_date).slice(0,10), euResponse(s,now)].filter(Boolean).join(' · ');
+    return `<div style="padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere">
+      ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${title} ↗</a>` : title}
+      <div style="font:11px var(--mono);color:var(--text-s);margin-top:4px">${esc(details)} ${euSourceLinks(s)}</div>
+    </div>`;
+  });
+  panel.innerHTML = cards.slice(0,3).join('') + (cards.length > 3
+    ? `<details><summary style="cursor:pointer">Show ${cards.length-3} more EU notices</summary>${cards.slice(3).join('')}</details>` : '');
+}
+
 function renderProcurement() {
   const el = document.getElementById('procurement-inner');
   if (!el) return;
@@ -6675,8 +6803,9 @@ const EXPLORER_DATASETS = {
   solicitations: {
     label: 'Solicitations',
     loader: async () => (PROCUREMENT_DATA?.solicitations || []).map(row =>
+      euNotice(row) ? {...row, url:euLink(row), amount:null} :
       row.source === 'sam' ? {...row, url:samNoticeUrl(row.url)} : row),
-    cols: ['source','title','type','agency','award_id','posted_date','deadline','url','recipient','amount','gray_zone_flag','blue_uas_flag'],
+    cols: ['source','title','type','agency','award_id','posted_date','deadline','url','country','stage','notice_id','recipient','amount','gray_zone_flag','blue_uas_flag'],
     fmt: {
       amount: v => v ? '$'+(v/1e6).toFixed(1)+'M' : '',
       gray_zone_flag: v => v ? '✓' : '',

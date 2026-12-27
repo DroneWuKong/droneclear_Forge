@@ -389,8 +389,11 @@ a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
   </div>
   <div class="panel" id="panel-solicitations">
     <div class="stats-bar" id="sol-stats">Loading solicitations…</div>
-    <input class="search-bar" id="sol-search" placeholder="Search solicitations… (e.g. Skydio, counter-UAS, DoD, SBIR, RFP, NAICS 336411)" oninput="renderSolicitations()">
+    <input class="search-bar" id="sol-search" aria-label="Search solicitations" placeholder="Search by title, buyer, country or notice ID…" oninput="renderSolicitations()">
     <div class="filter-row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px" id="sol-source-filters"></div>
+    <label id="sol-eu-filter" hidden style="font:11px var(--mono);color:var(--text-s)">Buyer country
+      <select id="sol-eu-country" onchange="renderSolicitations()" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px;margin-bottom:10px"></select>
+    </label>
     <div class="filter-row" style="margin-bottom:14px;flex-wrap:wrap;gap:6px" id="sol-type-filters"></div>
     <div id="sol-list">Loading…</div>
   </div>
@@ -1052,6 +1055,10 @@ fetch('/api/data?type=solicitations').then(r=>r.ok?r.json():null).then(raw=>{
 });
 
 const SOL_SOURCE_LABELS={
+  eu:'EU notices',
+  ted:'TED',
+  boamp:'BOAMP',
+  doev:'DÖV',
   usaspending:'USAspending',
   sam:'SAM.gov',
   sbir:'SBIR.gov',
@@ -1091,16 +1098,79 @@ function fmtSolDate(d){
   }catch(e){return d.slice?.(0,10)||'';}
 }
 
+const EU_NOTICE_HOSTS = {
+  ted:['ted.europa.eu'],
+  boamp:['boamp.fr','www.boamp.fr'],
+  doev:['oeffentlichevergabe.de']
+};
+const EU_COUNTRIES = {
+  AUT:'Austria', BEL:'Belgium', BGR:'Bulgaria', HRV:'Croatia', CYP:'Cyprus',
+  CZE:'Czechia', DNK:'Denmark', EST:'Estonia', FIN:'Finland', FRA:'France',
+  DEU:'Germany', GRC:'Greece', HUN:'Hungary', IRL:'Ireland', ITA:'Italy',
+  LVA:'Latvia', LTU:'Lithuania', LUX:'Luxembourg', MLT:'Malta', NLD:'Netherlands',
+  POL:'Poland', PRT:'Portugal', ROU:'Romania', SVK:'Slovakia', SVN:'Slovenia',
+  ESP:'Spain', SWE:'Sweden'
+};
+function euNotice(s) {
+  return Object.hasOwn(EU_NOTICE_HOSTS, s.source);
+}
+function euLink(s) {
+  try {
+    const url = new URL(s.url);
+    if (euNotice(s) && EU_NOTICE_HOSTS[s.source].includes(url.hostname) &&
+        url.protocol === 'https:' && !url.port && !url.username && !url.password) return url.href;
+  } catch {}
+  return '';
+}
+function euOpen(s, now) {
+  if (!['tender','participation'].includes(s.stage)) return false;
+  if (s.status && s.status !== 'open') return false;
+  if (/award/i.test(s.type || '') || s.award_date) return false;
+  const due = s.deadline;
+  return /(?:Z|[+-]\d\d:\d\d)$/i.test(due) && Date.parse(due) > now;
+}
+function euResponse(s, now) {
+  if (s.stage === 'review') return 'Check lot deadlines in the notice';
+  if (!euOpen(s, now)) return '';
+  return (s.stage === 'tender' ? 'Tender due ' : 'Participation request due ') + s.deadline;
+}
+function euSourceLinks(s) {
+  return euSources(s).slice(1).map(other=>{
+    const url = euLink(other);
+    return url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${esc(other.source_label || other.source.toUpperCase())} ↗</a>` : '';
+  }).filter(Boolean).join(' · ');
+}
+function euCountry(code) {
+  return EU_COUNTRIES[code] || code || '';
+}
+function euCountryOptions(rows) {
+  const countries = [...new Set(rows.map(s=>s.country).filter(Boolean))];
+  return '<option value="">All countries</option>' + countries
+    .sort((a,b)=>euCountry(a).localeCompare(euCountry(b)))
+    .map(code=>`<option value="${esc(code)}">${esc(euCountry(code))}</option>`).join('');
+}
+function euSources(s) {
+  return [s, ...(Array.isArray(s.also_listed) ? s.also_listed.filter(Boolean) : [])];
+}
+function euMatches(s, query) {
+  if (!query) return true;
+  const fields = [s.title, s.agency, s.country, euCountry(s.country), s.type, s.id, s.procedure_id, s.ted_id];
+  for (const listing of euSources(s)) fields.push(listing.source, listing.source_label, listing.notice_id);
+  return fields.join(' ').toLowerCase().includes(query);
+}
+
 function solIsAward(s) {
   return ['usaspending','sbir'].includes(s.source) || /award/i.test(s.type || '') || !!s.award_date;
 }
 
 function solHasOpenDeadline(s, now) {
+  if (euNotice(s)) return euOpen(s, now);
   if (solIsAward(s) || /^(closed|expired|cancelled|canceled|archived)$/i.test(s.status || '')) return false;
   return /(?:Z|[+-]\d\d:\d\d)$/i.test(s.deadline) && Date.parse(s.deadline) > now;
 }
 
 function solLink(s) {
+  if (euNotice(s)) return euLink(s);
   try {
     const u = new URL(s.url);
     if (u.username || u.password || !['http:', 'https:'].includes(u.protocol)) return '';
@@ -1120,13 +1190,25 @@ function renderSolicitations(){
   const now=Date.now();
   const q=(document.getElementById('sol-search')?.value||'').toLowerCase().trim();
 
-  // Filter
-  let filtered=sols.filter(s=>{
-    if(solSrcFilter!=='all' && s.source!==solSrcFilter) return false;
+  const euRows=sols.filter(euNotice);
+  const euSelected=solSrcFilter==='eu' || Object.hasOwn(EU_NOTICE_HOSTS,solSrcFilter);
+  const countryEl=document.getElementById('sol-eu-country');
+  const countryFilter=document.getElementById('sol-eu-filter');
+  if(countryFilter) countryFilter.hidden=!euSelected;
+  if(countryEl && !countryEl.options.length) countryEl.innerHTML=euCountryOptions(euRows);
+  const country=euSelected && countryEl?.value;
+  const scoped=sols.filter(s=>{
+    if(country && s.country!==country) return false;
+    if(solSrcFilter==='eu') return euNotice(s);
+    if(euNotice(s) && euSelected) return euSources(s).some(other=>other.source===solSrcFilter);
+    return solSrcFilter==='all' || s.source===solSrcFilter;
+  });
+  const filtered=scoped.filter(s=>{
     if(solTypeFilter==='open' && !solHasOpenDeadline(s,now)) return false;
     if(solTypeFilter==='gray_zone' && !s.gray_zone_flag) return false;
     if(solTypeFilter==='blue_uas' && !s.blue_uas_flag) return false;
     if(solTypeFilter==='award' && !solIsAward(s)) return false;
+    if(q && euNotice(s)) return euMatches(s,q);
     if(q){
       const hay=[s.title,s.agency,s.sub_agency,s.recipient,s.naics,s.set_aside,s.source_label,s.award_id,s.id].join(' ').toLowerCase();
       if(!hay.includes(q)) return false;
@@ -1135,22 +1217,30 @@ function renderSolicitations(){
   });
 
   // Stats bar
-  const gzCount=sols.filter(s=>s.gray_zone_flag).length;
-  const buCount=sols.filter(s=>s.blue_uas_flag).length;
-  const openCount=sols.filter(s=>solHasOpenDeadline(s,now)).length;
+  const gzCount=scoped.filter(s=>s.gray_zone_flag).length;
+  const buCount=scoped.filter(s=>s.blue_uas_flag).length;
+  const openCount=scoped.filter(s=>solHasOpenDeadline(s,now)).length;
+  const modes=Object.keys(EU_NOTICE_HOSTS).filter(src=>meta.source_modes?.[src])
+    .map(src=>esc(SOL_SOURCE_LABELS[src])+' · '+esc(meta.source_modes[src])).join(' / ');
   const statsEl=document.getElementById('sol-stats');
   if(statsEl) statsEl.innerHTML=`
-    <span><b style="color:var(--sol)">${filtered.length}</b> of ${sols.length} solicitations</span>
+    <span><b style="color:var(--sol)">${filtered.length}</b> of ${scoped.length} ${euSelected?'EU notices':'solicitations'}</span>
     <span><b style="color:var(--red)">${gzCount}</b> gray zone flags</span>
     <span><b style="color:var(--green)">${buCount}</b> Blue UAS hits</span>
     <span><b style="color:var(--amber)">${openCount}</b> open deadlines</span>
-    ${meta.source_modes?.sam_gov ? `<span>SAM.gov · ${esc(meta.source_modes.sam_gov)}</span>` : ''}
+    ${euSelected ? `<span>${modes || 'EU source status unavailable'}</span>` : meta.source_modes?.sam_gov ? `<span>SAM.gov · ${esc(meta.source_modes.sam_gov)}</span>` : ''}
     <span style="margin-left:auto;color:var(--text-xd)">${meta.generated_at?'Scanned '+esc(fmtSolDate(meta.generated_at)):''}</span>
   `;
 
   // Source filter pills
-  const srcCounts={all:sols.length};
-  sols.forEach(s=>{srcCounts[s.source]=(srcCounts[s.source]||0)+1;});
+  const srcCounts={all:sols.length,eu:euRows.length};
+  for(const src of Object.keys(EU_NOTICE_HOSTS)) {
+    if(meta.source_modes?.[src]) srcCounts[src]=0;
+  }
+  sols.forEach(s=>{
+    const sources=euNotice(s)?new Set(euSources(s).filter(euNotice).map(other=>other.source)):[s.source];
+    for(const src of sources) srcCounts[src]=(srcCounts[src]||0)+1;
+  });
   const srcEl=document.getElementById('sol-source-filters');
   if(srcEl) srcEl.innerHTML=
     `<span style="font:10px var(--mono);color:var(--text-d);margin-right:4px">Source:</span>`+
@@ -1195,13 +1285,14 @@ function renderSolicitations(){
     const gz=s.gray_zone_flag;
     const bu=s.blue_uas_flag;
     const borderColor=gz?'var(--red)':bu?'var(--green)':solTypeColor(s.type);
-    const amount=fmtAmount(s.amount);
+    const eu=euNotice(s);
+    const amount=eu?null:fmtAmount(s.amount);
     const url=solLink(s);
-    const deadline=s.deadline && !solIsAward(s)
+    const deadline=eu ? `<span style="color:var(--amber);font-weight:600">${esc(euResponse(s,now))}</span>` : s.deadline && !solIsAward(s)
       ? `<span style="color:var(--amber);font-weight:600">${solHasOpenDeadline(s,now)?'Response due':'Deadline'} ${esc(s.deadline)}</span>`:'';
     const gzBadge=gz?`<span style="background:var(--red-d);color:var(--red);border:1px solid var(--red);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700">⚠ GRAY ZONE</span>`:'';
     const buBadge=bu?`<span style="background:var(--green-d);color:var(--green);border:1px solid var(--green);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700">✓ BLUE UAS</span>`:'';
-    const srcBadge=`<span style="background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:10px;color:var(--text-d)">${esc(SOL_SOURCE_LABELS[s.source]||s.source)}</span>`;
+    const srcBadge=`<span style="background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:1px 5px;font-size:10px;color:var(--text-d)">${esc((eu && s.source_label)||SOL_SOURCE_LABELS[s.source]||s.source)}</span>`;
     const typeBadge=s.type&&s.type!=='news_signal'?`<span style="color:${solTypeColor(s.type)};font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.04em">${esc(s.type)}</span>`:'';
     const naicsBadge=s.naics?`<span style="color:var(--text-xd);font-size:10px">NAICS ${esc(s.naics)}</span>`:'';
     const setAsideBadge=s.set_aside?`<span style="color:var(--purple);font-size:10px">${esc(s.set_aside)}</span>`:'';
@@ -1209,6 +1300,8 @@ function renderSolicitations(){
     return `<div class="acard" style="border-left-color:${borderColor};cursor:auto">
       <div style="display:flex;gap:6px;align-items:flex-start;margin-bottom:6px;flex-wrap:wrap">
         ${gzBadge}${buBadge}${srcBadge}${typeBadge}${naicsBadge}${setAsideBadge}
+        ${eu ? esc([euCountry(s.country),s.notice_id].filter(Boolean).join(' · ')) : ''}
+        ${eu ? euSourceLinks(s) : ''}
       </div>
       <div style="font:600 12px var(--font);color:var(--text);margin-bottom:5px;line-height:1.4">
         ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--sol)">${title} ↗</a>` : title}
@@ -1230,6 +1323,7 @@ function renderSolicitations(){
   const p=new URLSearchParams(location.search);
   const tab=p.get('tab')||p.get('cat');
   if (tab==='solicitations' && p.get('source')==='sam') solSrcFilter='sam';
+  if (tab==='solicitations' && (p.get('source')==='eu' || Object.hasOwn(EU_NOTICE_HOSTS,p.get('source')))) solSrcFilter=p.get('source');
   if (tab) Array.from(document.querySelectorAll('.tab')).find(btn=>btn.dataset.tab===tab)?.click();
 })();
 
