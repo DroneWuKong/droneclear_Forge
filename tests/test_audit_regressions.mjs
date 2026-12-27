@@ -6,6 +6,7 @@ import { verifyAccessToken, createSession, verifySession } from '../workers/acce
 import { onRequest } from '../functions/private/[[path]].js';
 import data from '../workers/forge-data.js';
 import freshness from '../forge-source/data-freshness.js';
+import codex from '../workers/codex-proxy.js';
 import groq from '../workers/groq-proxy.js';
 import gemini from '../workers/gemini-proxy.js';
 import claude from '../workers/claude-proxy.js';
@@ -258,4 +259,68 @@ test('Wingman surfaces Claude provider errors', async () => {
   const context = wingmanContext('anthropic', {fetch:async()=>Response.json({error:{message:'Provider account unavailable'}},{status:400})});
   await context.send();
   assert.match(context.messages.at(-1).text, /Provider account unavailable/);
+});
+
+test('Wingman shared Codex chat keeps history, retries only upstream outages, and recovers next turn', async t => {
+  let allowed = true, reservations = 0, primaryStatus = 200;
+  const calls = [];
+  const env = {WINGMAN_PROXY_SECRET:'owner-test', OPENAI_API_KEY:'fixture', GROQ_API_KEY:'fixture',
+    MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>{reservations++;return {allowed};}})}};
+  t.mock.method(globalThis,'fetch',async (url,options) => {
+    calls.push({url, body:JSON.parse(options.body), headers:new Headers(options.headers)});
+    if (url.includes('groq.com')) return Response.json({model:'openai/gpt-oss-120b',choices:[{message:{content:'Backup'}}]});
+    return Response.json(primaryStatus === 200 ? {status:'completed',model:'gpt-6.2-sol',
+      output:[{content:[{type:'output_text',text:'Primary'}]}]} : {error:{message:'upstream'}}, {status:primaryStatus});
+  });
+  const input = {value:'',style:{}};
+  const chat = wingmanContext('codex', {groqKey:'do-not-use-personal-key',document:{getElementById:()=>input},
+    fetch:(path, options) => {
+      const worker = {'/api/wingman/codex':codex, '/api/wingman/groq':groq}[path];
+      return worker.fetch(new Request('https://local.invalid'+path,options),env);
+    }});
+  const ask = async (value='Follow up') => {input.value=value;await chat.send();return chat.messages.at(-1);};
+  assert.equal((await ask('x'.repeat(900)+' end')).answerModel,'Codex · gpt-6.2-sol');
+  assert.equal(calls[0].url,'https://api.openai.com/v1/responses');
+  assert.equal(calls[0].body.store,false);
+  assert.equal(calls[0].body.model,'gpt-6.2-sol');
+  assert.equal(calls[0].body.input.at(-2).content,'Previous answer');
+  assert.ok(calls[0].body.input.at(-1).content.endsWith(' end'));
+  primaryStatus=429;
+  const backup=await ask();
+  assert.equal(backup.text,'Backup');
+  assert.match(backup.answerModel,/Groq fallback/);
+  assert.deepEqual(calls[1].body.input,calls[2].body.messages);
+  assert.equal(calls[2].headers.get('authorization'),'Bearer fixture');
+  assert.equal(chat.provider,'codex');
+  primaryStatus=200;
+  assert.equal((await ask()).text,'Primary');
+  assert.equal(calls.length,4);
+  assert.equal(reservations,4);
+  for (const call of calls) assert.equal(call.headers.has('x-proxy-secret'),false);
+  allowed=false;
+  assert.match((await ask()).text,/budget exhausted/);
+  assert.equal(reservations,5);
+  chat.proxySecret='incorrect';
+  assert.match((await ask()).text,/Unauthorized/);
+  assert.equal(reservations,5);
+  assert.equal(calls.length,4);
+});
+
+test('Wingman Codex blocks bad input, refusals and policy failures without Groq retries', async t => {
+  const env={WINGMAN_PROXY_SECRET:'owner-test', OPENAI_API_KEY:'fixture',
+    MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>({allowed:true})})}};
+  let upstream=0;
+  const req=body=>new Request('https://local.invalid/api/wingman/codex',{method:'POST',headers:{'X-Proxy-Secret':'owner-test'},body:JSON.stringify(body)});
+  let reply;
+  t.mock.method(globalThis,'fetch',async()=>{upstream++;return Response.json(reply);});
+  for (const messages of [[],[null],[{role:'tool',content:'x'}],[{role:'user',content:'x'.repeat(33000)}]]) {
+    assert.equal((await codex.fetch(req({messages}),env)).status,400);
+  }
+  assert.equal(upstream,0);
+  for (reply of [{output:[{content:[{type:'refusal'}]}]}, {status:'incomplete',incomplete_details:{reason:'content_filter'}}]) {
+    const chat=wingmanContext('codex',{fetch:(path,opts)=>codex.fetch(new Request('https://local.invalid'+path,opts),env)});
+    await chat.send();
+    assert.match(chat.messages.at(-1).text,/declined/);
+  }
+  assert.equal(upstream,2);
 });

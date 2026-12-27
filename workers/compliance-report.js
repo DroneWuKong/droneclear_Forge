@@ -5,9 +5,10 @@
  * Generates PIE intelligence compliance reports via OpenAI, with Claude and Groq fallbacks.
  */
 
+import { codexResponse } from './codex-proxy.js';
 import groqProxy from './groq-proxy.js';
 import claudeProxy from './claude-proxy.js';
-import { authorize, readBoundedJson, json, reserve } from './proxy-policy.mjs';
+import { authorize, readBoundedJson, json } from './proxy-policy.mjs';
 
 const CORS = {
   'Cache-Control': 'no-store',
@@ -65,31 +66,11 @@ function parseReport(text, citations) {
 
 // Fixed server-side model and format. The report cannot request tools or override billing parameters.
 async function codexReport(env, prompt) {
-  const payload = JSON.stringify({
-    model:'gpt-6.2-sol', store:false, reasoning:{effort:'low'}, max_output_tokens:2048,
-    input:prompt, text:{format:{type:'json_schema',name:'intelligence_report',strict:true,
+  return codexResponse(env, prompt, 2048, {format:{type:'json_schema',name:'intelligence_report',strict:true,
       schema:{type:'object',additionalProperties:false,
         properties:{executive_summary:{type:'string'},risk_level:{type:'string'},
           recommendations:{type:'array',items:{type:'string'}}},
-        required:['executive_summary','risk_level','recommendations']}}},
-  });
-  const size = new TextEncoder().encode(payload).byteLength;
-  if (size > 32768) return json({error:'Report input exceeds 32 KiB'},400);
-  const limited = await reserve(env, size, 2048);
-  if (limited) return limited;
-  const headers = {'X-Model-Upstream':'openai'};
-  try {
-    const response = await fetch('https://api.openai.com/v1/responses', {
-      // workerd only accepts manual or follow. Never forward bearer credentials.
-      method:'POST', redirect:'manual', signal:AbortSignal.timeout(30000),
-      headers:{'Content-Type':'application/json',Authorization:'Bearer ' + env.OPENAI_API_KEY},
-      body:payload,
-    });
-    if (response.status >= 300 && response.status < 400) return new Response(null, {status:502, headers});
-    return new Response(response.body, {status:response.status, headers});
-  } catch {
-    return new Response(null, {status:502, headers});
-  }
+        required:['executive_summary','risk_level','recommendations']}}});
 }
 
 async function generate(req, env, prompt, citations) {

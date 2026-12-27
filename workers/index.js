@@ -9,6 +9,7 @@
 import forgeData    from './forge-data.js';
 import claudeProxy  from './claude-proxy.js';
 import wingmanApi   from './wingman-api.js';
+import codexProxy   from './codex-proxy.js';
 import groqProxy    from './groq-proxy.js';
 import geminiProxy  from './gemini-proxy.js';
 import pricesApi    from './prices-api.js';
@@ -45,6 +46,9 @@ export default {
 
     if (path === '/api/wingman')
       return wingmanApi.fetch(req, env, ctx);
+
+    if (path === '/api/wingman/codex')
+      return codexProxy.fetch(req, env, ctx);
 
     if (path === '/api/wingman/groq')
       return groqProxy.fetch(req, env, ctx);
