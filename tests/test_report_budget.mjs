@@ -280,3 +280,48 @@ test('OpenAI refusal is final and is not sent to another provider',async t=>{
   assert.equal((await report.fetch(request(),env)).status,422);
   assert.equal(calls.mock.callCount(),1);
 });
+
+test('production workerd sends the OpenAI POST and never follows a provider redirect',async()=>{
+  const {Miniflare,convertV4MiniflareOptions}=await import('miniflare');
+  const {build}=await import('esbuild');
+  const {fileURLToPath}=await import('node:url');
+  const worker=fileURLToPath(new URL('../workers/compliance-report.js',import.meta.url));
+  const bundle=await build({stdin:{contents:`
+    import report from ${JSON.stringify(worker)};
+    export default {fetch(req,env){
+      return report.fetch(req,{...env,
+        PIE_OUTPUTS:{get:async key=>JSON.stringify(key==='flags'
+          ? [{id:'item',title:'Correction',change_kind:'changed',source_published_at:'2026-12-26'}]
+          : {date:'2026-12-27'})},
+        MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>({allowed:true})})}
+      });
+    }}`,resolveDir:process.cwd()},bundle:true,write:false,format:'esm'});
+  let redirect=false;
+  const calls=[];
+  const mf=new Miniflare(convertV4MiniflareOptions({
+    modules:true,compatibilityDate:'2026-05-03',compatibilityFlags:['nodejs_compat'],
+    bindings:{OPENAI_API_KEY:'openai-test',WINGMAN_PROXY_SECRET:'test',GROQ_API_KEY:'groq-test'},
+    script:bundle.outputFiles[0].text,
+    outboundService:async req=>{
+      calls.push([req.method,req.url]);
+      if(req.url.includes('groq.com'))return groqOK('{"executive_summary":"Correction [F1]"}');
+      if(redirect)return Response.redirect('https://unexpected.invalid/elsewhere',307);
+      return Response.json({status:'completed',model:'gpt-6.2-sol',output:[{content:[{
+        type:'output_text',text:'{"executive_summary":"Correction [F1]"}'}]}]});
+    },
+  }));
+  const run=async()=> (await mf.dispatchFetch('https://test.invalid/api/compliance/report',{
+    method:'POST',headers:{'X-Proxy-Secret':'test'},body:'{}'})).json();
+  try {
+    const first=await run();
+    assert.equal(first.meta.provider,'OpenAI');
+    assert.equal(first.executive_summary,'Correction [F1 · Published 2026-12-26]');
+    assert.deepEqual(first.meta.attempts,[{provider:'OpenAI',status:200}]);
+    redirect=true;
+    const second=await run();
+    assert.equal(second.meta.provider,'Groq');
+    assert.deepEqual(second.meta.attempts.map(a=>a.status),[502,200]);
+    assert.deepEqual(calls,[['POST','https://api.openai.com/v1/responses'],
+      ['POST','https://api.openai.com/v1/responses'],['POST','https://api.groq.com/openai/v1/chat/completions']]);
+  }finally{await mf.dispose()}
+});

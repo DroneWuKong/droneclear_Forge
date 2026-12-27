@@ -80,10 +80,12 @@ async function codexReport(env, prompt) {
   const headers = {'X-Model-Upstream':'openai'};
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {
-      method:'POST', redirect:'error', signal:AbortSignal.timeout(30000),
+      // workerd only accepts manual or follow. Never forward bearer credentials.
+      method:'POST', redirect:'manual', signal:AbortSignal.timeout(30000),
       headers:{'Content-Type':'application/json',Authorization:'Bearer ' + env.OPENAI_API_KEY},
       body:payload,
     });
+    if (response.status >= 300 && response.status < 400) return new Response(null, {status:502, headers});
     return new Response(response.body, {status:response.status, headers});
   } catch {
     return new Response(null, {status:502, headers});
@@ -93,6 +95,7 @@ async function codexReport(env, prompt) {
 async function generate(req, env, prompt, citations) {
   const body = JSON.stringify({max_tokens:2048, messages:[{role:'user', content:prompt}]});
   let fallbackReason = null;
+  const attempts = [];
   for (const [name, key, proxy] of [
     ['OpenAI', env.OPENAI_API_KEY, null],
     ['Claude', env.ANTHROPIC_API_KEY, claudeProxy],
@@ -107,12 +110,15 @@ async function generate(req, env, prompt, citations) {
     }), env);
     // Local authorization, policy, input and shared-budget failures are final.
     if (!response.headers.has('X-Model-Upstream')) return response;
+    const attempt = {provider:name, status:response.status};
+    attempts.push(attempt);
     if (!response.ok) {
       const status = response.status;
       const error = await response.json().catch(() => null);
       const billing = status === 402 || (status === 400 && /credit balance|billing|insufficient credits/i.test(error?.error?.message || ''));
       if (name !== 'Groq' && (billing || [401,403,404,408,429].includes(status) || status >= 500)) {
         fallbackReason = billing ? 'billing' : 'provider_unavailable';
+        attempt.reason = fallbackReason;
         continue;
       }
       return json({error:'The report provider could not complete the request.'}, 502);
@@ -124,17 +130,18 @@ async function generate(req, env, prompt, citations) {
         if (chunks.some(c=>c.type === 'refusal')) return json({error:'The model declined this report.'},422);
         if (result.status !== 'completed') throw new Error('Incomplete report');
         const text = chunks.filter(c=>c.type === 'output_text').map(c=>c.text).join('');
-        return {data:parseReport(text, citations), provider:name, model:result.model, fallbackReason};
+        return {data:parseReport(text, citations), provider:name, model:result.model, fallbackReason, attempts};
       }
       const choice = result.choices?.[0];
       if (result.stop_reason === 'max_tokens' || choice?.finish_reason === 'length') throw new Error('Incomplete report');
       const text = name === 'Claude'
         ? result.content.filter(b => b.type === 'text').map(b => b.text).join('')
         : choice.message.content;
-      return {data:parseReport(text, citations), provider:name, model:result.model, fallbackReason};
+      return {data:parseReport(text, citations), provider:name, model:result.model, fallbackReason, attempts};
     } catch {
       if (name === 'Groq') return json({error:'The provider returned an invalid or uncited report.'}, 502);
       fallbackReason = 'invalid_response';
+      attempt.reason = fallbackReason;
     }
   }
   return json({error:'No report provider is available.'}, fallbackReason === 'invalid_response' ? 502 : 503);
@@ -169,7 +176,7 @@ export default {
         meta: {report_id: 'PIE-' + crypto.randomUUID(), generated,
           title: 'UAS compliance intelligence', subtitle: subject || 'UAS supply chain',
           classification: 'Owner report', generated_by: 'PIE', provider: run.provider || null,
-          model: run.model || null, fallback_reason: run.fallbackReason || null},
+          model: run.model || null, fallback_reason: run.fallbackReason || null, attempts: run.attempts || []},
         raw_flag_counts: counts, current_count: current.length, collector_evidence: evidence,
         critical_flags: critical, entity_counts: entityScores, edition, developments,
         new_evidence: newEvidence, standing_watch: standingWatch,
