@@ -488,6 +488,53 @@ test('the onboard receiver follows its measured board or selected connector opti
   }
 });
 
+test('AION Nano TX needs the external 2.4 GHz module identity and excludes the receiver', () => {
+  const id = 'TX-MAFIA-JUMPER-nano';
+  const [module,rx] = staged(input(id),input('RX-MAFIA-JUMPER-nano'));
+  assert.equal(module.catalog_hardware.target,'jumper.tx_2400.nano');
+  assert.equal(module.catalog_hardware.kind,'product');
+  assert.equal(values.weight(module),37.5);
+  assert.equal(module.schema_data.weight_g,37.5);
+  assert.equal(values.weight(rx),1.2);
+  assert.match(values.weightNote(module),/detachable antenna/);
+  assert.deepEqual(module.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+  for(const drift of [{category:'receivers'},{freq_band_raw:'900'}, {layout_file:'Nano V2.json'},
+    {manufacturer:'other'},{lua_name:'another'},{platform:'esp8285'},{firmware:'other'}]) {
+    const [changed] = staged(input(id,drift));
+    assert.deepEqual(changed.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+    assert.equal(changed.catalog_hardware,undefined);
+    assert.equal(values.weight(changed),null);
+  }
+});
+
+test('Bandit receiver mode needs a housing selection and retains the original family dispute', () => {
+  const id = 'RX-MAFIA-RADIOMAS-bandit-nan';
+  const [family,nano,micro] = staged(input(id,{price_usd:12,approx_price:12}));
+  assert.deepEqual(family.variant_ids,[id+'-NANO',id+'-MICRO']);
+  assert.equal(values.weight(family),null);
+  assert.deepEqual(family.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+  assert.equal(values.totals(values.rows([{pid:id}],[family,nano,micro])).unknownWeights,1);
+  assert.equal(family.price_usd,12);
+  for (const [item,g,housing] of [[nano,62.5,'Nano'],[micro,78,'Micro']]) {
+    assert.equal(item.price_usd,null);
+    assert.equal(values.weight(item),g);
+    assert.equal(item.schema_data.weight_g,g);
+    assert.ok(item.name.includes(housing+' module with T antenna'));
+    assert.equal(item.catalog_hardware.target,'radiomaster.rx_900.bandit-nano-rx');
+    const lines=values.rows([{pid:item.pid,qty:2}],[family,nano,micro]);
+    assert.equal(values.totals(lines).weight,g*2);
+    assert.equal(values.totals(lines).unknownPrices,1);
+    assert.match(values.csv(lines),/Count the module once/);
+  }
+  for (const drift of [{category:'control_link_tx'},{freq_band_raw:'2400'},
+      {layout_file:'RadioMaster Bandit.json'},{name:'RadioMaster Bandit 900MHz TX'}]) {
+    const [other,...choices]=staged(input(id,drift));
+    assert.equal(choices.length,0);
+    assert.equal(other.variant_ids,undefined);
+    assert.deepEqual(other.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+  }
+});
+
 test('Hummingbird V2 receiver shares only its measured stack mass', () => {
   const id = 'RX-MAFIA-NEWBEEDR-c324d';
   const stack = 'STK-1089';
