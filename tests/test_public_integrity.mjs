@@ -287,3 +287,23 @@ test('LightWare companion records match manufacturer offers and respect newer da
     assert.equal(main.price_usd,row.price);
   }
 });
+
+test('selected windings on the example parts lists retain motor quantity and scope', () => {
+  const db = JSON.parse(readFileSync(new URL('../forge-source/forge_database.json',import.meta.url)));
+  catalog.prepare(db);
+  const motors = new Map(db.components.motors.map(m => [m.pid, m]));
+  const examples = new Map(db.drone_models.map(m => [m.pid, m.relations?.motors]));
+  for (const [pid, motor, total] of [
+    ['MDL-1008','MTR-1102-K1300',244.4],
+    ['MDL-1010','MTR-1048-K1300',190.4]
+  ]) {
+    assert.deepEqual(examples.get(pid),[{pid:motor,quantity:4}]);
+    const chosen = motors.get(motor);
+    assert.equal(chosen.kv,1300);
+    assert.equal(4 * values.weight(chosen),total);
+    assert.equal(values.weight(motors.get(chosen.catalog_variant.parent)),null);
+  }
+  assert.match(values.weightNote(motors.get('MTR-1048-K1300')),/Excludes leads/);
+  assert.equal(examples.get('MDL-1004')[0].pid,'MTR-1006');
+  assert.equal(values.weight(motors.get('MTR-1006')), null);
+});

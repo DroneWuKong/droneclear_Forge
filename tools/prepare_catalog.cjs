@@ -289,6 +289,31 @@ function reconcileOffers(index) {
   }
 }
 
+// Only the two stock examples below specify both the motor family and winding.
+// Match the original sentence fragment and seller SKU. A generic "low KV" or
+// an edited build must keep the unselected family and its incomplete mass.
+const exampleMotors = new Map([
+  ["MDL-1008", {name:"CineMaster 7\" Cinema", parent:"MTR-1102", sku:"19483", description:"T-Motor VELOX V2808 cinematic motors at 1300KV"}],
+  ["MDL-1010", {name:"Nomad Explorer 7\" Ultra LR", parent:"MTR-1048", sku:"14778", description:"EMAX ECO II 2807 1300KV"}],
+]);
+
+function selectExampleMotor(model, byId) {
+  const match = exampleMotors.get(model.pid);
+  const motors = model.relations?.motors;
+  if (!match || model.name !== match.name || !Array.isArray(motors) || motors.length !== 1 ||
+      motors[0]?.pid !== match.parent || motors[0].quantity !== 4 ||
+      typeof model.description !== 'string' || !model.description.includes(match.description) ||
+      model.description.match(/\b\d+(?:[.,]\d+)?\s*kv\b/gi)?.length !== 1) return;
+
+  const family = byId.get(match.parent);
+  if (family?.catalog_identifiers?.sku !== match.sku) return;
+  const variant = byId.get(match.parent + '-K1300');
+  if (variant?.catalog_variant?.parent !== family.pid || !family.variant_ids?.includes(variant.pid) ||
+      variant.kv !== 1300 || variant.catalog_review?.weight_g?.status !== 'supported' ||
+      values.weight(variant) === null) return;
+  motors[0] = {...motors[0], pid:variant.pid};
+}
+
 function prepare(db) {
   const ids = new Map();
   const components = db.components;
@@ -350,6 +375,7 @@ function prepare(db) {
     if (record.frame_alias) configurations.attachFrameAlias(ids.get(pid), ids.get(record.frame_alias.pid), record.frame_alias);
   }
   reconcileOffers(ids);
+  for (const model of models) selectExampleMotor(model, ids);
   for (const pid of required) if (!ids.has(pid)) throw Error('Unresolved model component '+pid);
   for (const m of [...models,...(db.industry?.platforms || [])]) screen(m);
   return {parts:ids.size, prices, weights};

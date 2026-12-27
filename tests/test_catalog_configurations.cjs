@@ -1084,3 +1084,35 @@ test('Hailo-8 modules require the installed length and key before using a mass',
   assert.equal(stale[1].description,'Updated module.');
   for (const item of stale) assert.equal(values.weight(item),null);
 });
+
+test('stock examples use only their documented winding and keep the family selectable', () => {
+  const examples = [
+    ["MDL-1008", "CineMaster 7\" Cinema", "MTR-1102", "T-Motor VELOX V2808 cinematic motors at 1300KV", 61.1],
+    ["MDL-1010", "Nomad Explorer 7\" Ultra LR", "MTR-1048", "EMAX ECO II 2807 1300KV", 47.6],
+  ];
+  for (const [pid, name, motor, description, grams] of examples) {
+    const original = {pid:motor,quantity:4};
+    const model = {pid,name,description,relations:{motors:[original]}};
+    const alternative = {...model, pid:'MY-BUILD'};
+    const ambiguous = {...model, description:description+' or 1500KV'};
+    const stale = {...model, description:description.replace('1300KV','1500KV')};
+    const fewer = {...model, relations:{motors:[{...original,quantity:2}]}};
+    const units = [model, alternative, ambiguous, stale, fewer].map(m=>structuredClone(m));
+    const stage = {components:{motors:[input(motor)]},drone_models:units};
+    prepare(stage);
+    const winding = motor+'-K1300';
+    assert.deepEqual(units[0].relations.motors,[{pid:winding,quantity:4}]);
+    assert.equal(values.weight(stage.components.motors[0]),null);
+    const exact = stage.components.motors.find(row=>row.pid===winding);
+    assert.equal(values.weight(exact),grams);
+    assert.equal(values.price(exact).amount,null);
+    for (const build of units.slice(1)) assert.equal(build.relations.motors[0].pid,motor);
+    const sample = structuredClone(stage);
+    prepare(stage);
+    assert.deepEqual(stage,sample);
+
+    const changed = {components:{motors:[input(motor,{sku:'OTHER'})]},drone_models:[model]};
+    prepare(changed);
+    assert.deepEqual(model.relations.motors,[original]);
+  }
+});
