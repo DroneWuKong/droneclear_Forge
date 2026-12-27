@@ -855,3 +855,34 @@ test('original Rekon5 kit applies the documented dimensions together and rejects
     assert.deepEqual(other.fc_mounting_patterns_mm,[25.5,30.5]);
   }
 });
+
+test('camera family totals stay unknown until the full assembly code is selected', () => {
+  const families=['TCAM-0001','TCAM-0002','TCAM-0003','TCAM-0008'];
+  const index=new Map(staged(...families.map(pid=>input(pid))).map(item=>[item.pid,item]));
+  assert.equal(index.size,52);
+  for (const [n,id] of families.entries()) {
+    const family=index.get(id);
+    assert.equal(values.weight(family),null);
+    assert.deepEqual(family.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+    assert.equal(family.variant_ids.length,[20,15,10,3][n]);
+    for (const pid of family.variant_ids) {
+      const option=index.get(pid);
+      assert.ok(values.weight(option)>0);
+      assert.equal(values.price(option).amount,null);
+      assert.equal(option.catalog_variant.parent,id);
+    }
+    const changed=staged(input(id,{resolution_h:1024}));
+    assert.equal(changed.length,1);
+    assert.equal(changed[0].variant_ids,undefined);
+    assert.equal(changed[0].weight_g,null);
+  }
+  // The same family and nominal field of view can have different lens assemblies.
+  assert.equal(values.weight(index.get('TCAM-0001-20640A032')),39);
+  assert.equal(values.weight(index.get('TCAM-0001-20640AS32')),28);
+  assert.equal(values.weight(index.get('TCAM-0001-21640AS32')),23);
+  assert.equal(values.weight(index.get('TCAM-0002-22640A008')),193);
+  assert.equal(values.weight(index.get('TCAM-0003-20320A024')),16);
+  assert.match(index.get('TCAM-0003-20320A006').link,/15754/);
+  assert.equal(values.weight(index.get('TCAM-0008-M25')),860);
+  assert.equal(values.weight(index.get('TCAM-0008-M87')),1180);
+});
