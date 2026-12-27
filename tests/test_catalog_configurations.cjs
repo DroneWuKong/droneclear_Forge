@@ -1269,6 +1269,29 @@ test('one panel and enclosed INS require the reviewed model and physical scope',
   for (const part of changed) assert.equal(values.weight(part),null);
 });
 
+test('M-AJ-QUATRO panel and complete system retain their individual measurement scopes', () => {
+  const [panel,system] = staged(input('PNT-0003'),input('SENS-0029'));
+  for (const [item,g] of [[panel,503],[system,503+364]]) {
+    assert.equal(values.weight(item),g);
+    assert.equal(item.schema_data.weight_g,g);
+    assert.equal(item.catalog_conflicts?.weight_g,undefined);
+    assert.deepEqual(item.catalog_review.weight_g.prior,parts[item.pid].weight_g.prior);
+    assert.equal(item.catalog_references.length,2);
+    assert.match(item.catalog_review.weight_g.source,/Rev1.3_Feb18_2025.pdf$/);
+    assert.equal(values.totals(values.rows([{pid:item.pid}],[item])).weight,g);
+  }
+  assert.match(values.weightNote(panel),/antenna module alone/);
+  assert.match(values.weightNote(system),/503 g.*364 g/);
+  const drift = [input(panel.pid,{form_factor:'complete system'}),
+    input(system.pid,{gnss_bands:['L1']}),input(system.pid,{name:system.name+' Prime'}),
+    input(panel.pid,{manufacturer:'Other'})];
+  for (const original of drift) {
+    const [changed] = staged(original);
+    assert.deepEqual(changed.catalog_conflicts.weight_g,parts[changed.pid].weight_g.prior);
+    assert.equal(values.weight(changed),null);
+  }
+});
+
 test('standalone controller masses require the reviewed sensor, mounting and board identity', () => {
   for (const [id, grams] of [
     ['FC-1059',5],
