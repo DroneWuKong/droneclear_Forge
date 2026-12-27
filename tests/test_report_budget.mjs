@@ -378,7 +378,7 @@ function refreshFixture(t) {
     }},MODEL_BUDGET:{idFromName:x=>x,get:()=>stub}};
   t.mock.method(globalThis,'fetch',async(url,options)=>{
     if(url==='https://uas-forge.com/api/wingman/report/refresh'){
-      assert.equal(options.redirect,'error');
+      assert.equal(options.redirect,'manual');
       assert.deepEqual(Object.keys(options.headers),['X-Report-Ticket']);
       const res=await scheduledWingmanReport(new Request(url,options),env);
       assert.doesNotMatch(await res.clone().text(),/executive_summary|summary|PIE-|Real change/);
