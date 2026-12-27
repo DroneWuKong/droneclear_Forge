@@ -160,7 +160,10 @@ const WingmanEvidence = (() => {
         cache.delete('flags');
       }
       const [feeds, report] = await Promise.all([refresh(),getReport()]);
-      return select(feeds,query,report);
+      const result = select(feeds,query,report);
+      // Only a validated matching edition may be displayed outside the capped model input.
+      if (result.rows.some(row=>row.kind==='Owner report')) result.ownerSummary = report.summary;
+      return result;
     }
     return {refresh,evidence};
   }

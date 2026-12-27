@@ -2536,6 +2536,13 @@ async function send() {
   const recentMessages = messages.slice(-6).filter(m=>!m.ownerOnly);
   const apiMessages = recentMessages.map(m => ({ role: m.role, content: Array.isArray(m.content) && m.content.length ? m.content : [{ type: 'text', text: m.text || '' }] }));
 
+  let saved = null;
+  function displayReport(reason) {
+    messages.push({role:'assistant', content:[], text:reason+'\n\n'+saved.summary,
+      answerModel:'Saved report · '+saved.source.date, citations:[saved.source],
+      ownerOnly:true, directReport:true, searched:false});
+  }
+
   try {
     const activeKey = provider === 'codex' ? '' : provider === 'gemini' ? geminiKey : provider === 'groq' ? groqKey : apiKey;
     const keyName = provider === 'gemini' ? 'Google Gemini' : provider === 'groq' ? 'Groq' : 'Anthropic';
@@ -2568,7 +2575,12 @@ async function send() {
     if (provider !== selected || (shared && proxySecret !== shared)) throw new Error('Access settings changed. Please resend your question.');
     const {prompt, sources} = WingmanEvidence.pack(evidence, buildPrompt(txt, hasImages));
 
-    if (provider === 'gemini') {
+    const source = sources.find(s=>s.kind==='Owner report');
+    if (shared && source && evidence.ownerSummary) saved = {source,summary:evidence.ownerSummary,shared,selected};
+    const direct = saved && /^(?:(?:show|open|read|display|get)(?: me)? )?(?:the )?(?:latest |current |today['’]s )?(?:uas patterns )?(?:intelligence |intel |owner )?report[.?!]?$/i.test(txt);
+    if (direct) {
+      displayReport('Executive summary');
+    } else if (provider === 'gemini') {
       // ═══ GEMINI API ═══
       const geminiMessages = [];
       // Convert conversation history to Gemini format
@@ -2719,15 +2731,29 @@ async function send() {
       }
     }
 
-    const formatted = WingmanEvidence.formatAnswer(text, sources);
-    text = formatted.text;
-    const citations = formatted.citations;
-    const unverified = sources.length > 0 && !citations.length;
-    messages.push({ role: 'assistant', content: [], text: text || 'No response.', searched, answerModel,
-      citations, unverified, unavailable:evidence.missing, ownerOnly:sources.some(s=>s.kind==='Owner report') });
+    if (saved && (provider !== selected || proxySecret !== saved.shared)) {
+      saved = null;
+      throw new Error('Access settings changed. Please resend your question.');
+    }
+    if (!direct) {
+      const formatted = WingmanEvidence.formatAnswer(text, sources);
+      text = formatted.text;
+      const citations = formatted.citations;
+      const unverified = sources.length > 0 && !citations.length;
+      if (saved && unverified && /unavailable|not available|cannot access|no access|not provided|could not (?:find|access)/i.test(text)) {
+        displayReport('The chat model could not answer. Here is the current executive summary.');
+      } else {
+        messages.push({ role: 'assistant', content: [], text: text || 'No response.', searched, answerModel,
+          citations, unverified, unavailable:evidence.missing, ownerOnly:sources.some(s=>s.kind==='Owner report') });
+      }
+    }
     trackQuery(txt, hasImages, (text || '').length);
   } catch (err) {
-    messages.push({ role: 'assistant', content: [], text: `Error: ${err.message}`, searched: false });
+    if (saved && provider === saved.selected && proxySecret === saved.shared && /shared model budget exhausted/i.test(err.message)) {
+      displayReport('The shared chat budget is exhausted. Here is the current executive summary.');
+    } else {
+      messages.push({ role: 'assistant', content: [], text: `Error: ${err.message}`, searched: false });
+    }
     trackQuery(txt, hasImages, 0, 'error');
   }
 
@@ -2806,7 +2832,10 @@ function renderMessages() {
     if (msg.text) {
       const bubble = document.createElement('div');
       bubble.className = `bubble ${msg.role}`;
-      if (msg.role === 'assistant') {
+      if (msg.directReport) {
+        bubble.textContent = msg.text;
+        bubble.style.whiteSpace = 'pre-wrap';
+      } else if (msg.role === 'assistant') {
         bubble.innerHTML = parseMarkdown(msg.text);
       } else {
         bubble.textContent = msg.text;
@@ -2842,7 +2871,7 @@ function renderMessages() {
       }
 
       // Feedback buttons on assistant messages
-      if (msg.role === 'assistant' && msg.text.length > 50) {
+      if (msg.role === 'assistant' && !msg.ownerOnly && msg.text.length > 50) {
         const fb = document.createElement('div');
         fb.className = 'msg-feedback';
         fb.innerHTML = `

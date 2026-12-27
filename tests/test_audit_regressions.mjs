@@ -407,3 +407,33 @@ test('Wingman resolves observed Groq citation formats, preserving literal source
   assert.deepEqual(WingmanEvidence.formatAnswer('【S100】',records).citations,[]);
   assert.equal(WingmanEvidence.formatAnswer('unrelated‑term 2026‑03‑05',records).text,'unrelated‑term 2026‑03‑05');
 });
+
+test('current owner summary remains readable directly, at quota, and on an uncited false absence',async()=>{
+  const summary='Corrected count. [F1] '+'More evidence. '.repeat(200);
+  const patterns=WingmanEvidence.create(async url=>{
+    if (url==='/api/wingman/report') return Response.json({summary,report_id:'PIE-abc',edition:'2026-03-01',generated:'2026-03-01T12:00:00Z'});
+    if (url.endsWith('pie_brief')) return Response.json({data:{date:'2026-03-01',headline:'Current edition'}});
+    return Response.json({data:[]});
+  });
+  const calls=[];
+  const context=wingmanContext('codex',{patterns,fetch:async(url,opts)=>{
+    calls.push(JSON.parse(opts.body).messages);
+    if(calls.length===1) return Response.json({error:'Shared model budget exhausted'},{status:429});
+    if(calls.length===2) return Response.json({model:'test',text:'The requested sentence is unavailable.'});
+    return Response.json({model:'test',text:'Corrected count [S1]'});
+  }});
+  async function ask(question){
+    context.document.getElementById().value=question;
+    await context.send();return context.messages.at(-1);
+  }
+  for (const question of ['Show me the latest intelligence report','What leads the report?','Quote the opening sentence of the report.']) {
+    const answer=await ask(question);
+    assert.ok(answer.directReport && answer.ownerOnly,question+" "+answer.text.slice(0,90));
+    assert.ok(answer.text.endsWith(summary));
+    assert.equal(answer.citations[0].id,'PIE-abc');
+    assert.equal(answer.answerModel,'Saved report · 2026-03-01');
+  }
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(items=>!items.some(m=>m.role==='assistant'&&m.content.includes('Corrected count'))));
+  assert.equal((await ask('What leads the report?')).text,'Corrected count [S1]');
+});
