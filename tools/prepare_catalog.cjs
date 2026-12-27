@@ -170,6 +170,11 @@ function reconcile(p, additions) {
     if (field === 'weight_g' && stalePhrases.has(p.pid) && typeof p.description === 'string') {
       p.description = p.description.replace(stalePhrases.get(p.pid), '');
     }
+    if (field === 'weight_g' && status === 'listing_mismatch' &&
+        p.description === "The new T-Motor's update of the F55A Pro II, the MCU F3 is a much faster ESC with high performance for demanding racing events.") {
+      // The seller used the same controller text for two aircraft listings.
+      p.description = note;
+    }
     if (field === 'weight_g' && entry.scope) {
       // Keep both observations on the published review. No separate item exists
       // to weigh, and a missing host still makes the build total incomplete.

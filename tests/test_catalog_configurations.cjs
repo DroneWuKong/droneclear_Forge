@@ -1555,3 +1555,35 @@ test('board and camera masses follow the measured assembly and preserve both old
     assert.deepEqual(changed.catalog_conflicts.weight_g,parts[id].weight_g.prior);
   }
 });
+
+test('Heltec LoRa32 board mass requires the V3 listing and earlier conflict', () => {
+  const id = 'MESH-5001';
+  const [board] = staged(input(id));
+  assert.equal(values.weight(board),9);
+  assert.match(values.weightNote(board),/integrated 0.96-inch OLED/);
+  for (const mismatch of [{name:board.name.replace('V3','V4')},{link:'https://heltec.org/other/'},
+    {schema_data:{weight_g:48}}]) {
+    const [unverified] = staged(input(id,mismatch));
+    assert.equal(values.weight(unverified),null);
+    assert.equal(unverified.catalog_review,undefined);
+  }
+});
+
+test('a mixed aircraft and ESC listing never supplies the board or aircraft mass', () => {
+  for (const id of ['ESC-1113','ESC-1114']) {
+    const wrong = "The new T-Motor's update of the F55A Pro II, the MCU F3 is a much faster ESC with high performance for demanding racing events.";
+    const [p] = staged(input(id,{manufacturer:'BETAFPV',description:wrong}));
+    assert.equal(values.weight(p),null);
+    assert.equal(p.schema_data.weight_g,null);
+    assert.deepEqual(p.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+    assert.equal(p.price_usd,19);
+    assert.match(values.weightNote(p),/Listing mismatch/);
+    assert.match(p.description,/title names a BETAFPV/);
+    assert.ok(p.catalog_references.includes(parts[id].references[0]));
+    const [fresh] = staged(input(id,{description:'Revised site description',manufacturer:'BETAFPV'}));
+    assert.equal(fresh.description,'Revised site description');
+    const [changed] = staged(input(id,{description:wrong,name:parts[id].name+' V2'}));
+    assert.equal(changed.description,wrong);
+    assert.equal(changed.catalog_review,undefined);
+  }
+});

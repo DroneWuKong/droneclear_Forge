@@ -47,6 +47,7 @@
     }
     if (evidence?.status === 'variant' && part.variant_ids?.length) return 'Select a configuration for weight.';
     if (conflict && evidence) {
+      if (evidence.status === 'listing_mismatch') return evidence.note;
       if (part.catalog_hardware?.kind === 'generic') return 'Firmware profile. Choose a physical board for weight.';
       if (part.catalog_hardware?.kind === 'integrated') return 'Integrated radio. Use the host assembly weight.';
       if (part.catalog_review.weight_g.status === 'software') return 'Software. Use the host hardware weight.';
