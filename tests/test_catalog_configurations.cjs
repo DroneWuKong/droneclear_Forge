@@ -1705,3 +1705,22 @@ test('BAYCKRC masses require the exact receiver model and board profile', () => 
   assert.match(values.weightNote(tx), /once per physical unit/);
   assert.equal(values.weight(dualPwm), null);
 });
+
+test('DAKEFPV Nano and Nano-Pro have distinct physical evidence despite matching receiver weights', () => {
+  const nano='RX-MAFIA-DAKEFPV-nano', pro='RX-MAFIA-DAKEFPV-1w';
+  const [standard, high, otherBand] = staged(input(nano), input(pro), input('RX-MAFIA-DAKEFPV-pro'));
+  assert.notEqual(standard.catalog_hardware.target, high.catalog_hardware.target);
+  assert.notEqual(standard.catalog_review.weight_g.source, high.catalog_review.weight_g.source);
+  assert.match(standard.catalog_hardware.model, /Nano 100 mW/);
+  assert.match(high.catalog_hardware.model, /Nano-Pro 1 W IPEX/);
+  assert.equal(values.weight(otherBand), null);
+  for (const board of [standard, high]) {
+    assert.equal(board.catalog_hardware.kind, 'product');
+    assert.equal(values.weight(board), 0.8);
+    assert.equal(board.schema_data.weight_g, 0.8);
+    assert.deepEqual(board.catalog_review.weight_g.prior, parts[board.pid].weight_g.prior);
+    const [stale] = staged(input(board.pid, {lua_name:board === standard ? high.lua_name : standard.lua_name}));
+    assert.equal(values.weight(stale), null);
+    assert.deepEqual(stale.catalog_conflicts.weight_g, parts[board.pid].weight_g.prior);
+  }
+});
