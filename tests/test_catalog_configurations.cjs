@@ -835,3 +835,23 @@ test('battery checks read stack limits even when schema_data contains only a mas
   const nested={schema_data:{compatibility:{cell_count_max:4}},compatibility:{cell_count_max:6}};
   assert.ok(warnings(6,{stacks:nested}).some(w=>w.title==='ESC Overvoltage Risk'));
 });
+
+test('original Rekon5 kit applies the documented dimensions together and rejects other revisions', () => {
+  const id='FRM-1224';
+  const legacy={fc_mounting_patterns_mm:[25.5,30.5],motor_mount_hole_spacing_mm:16,motor_mount_bolt_size:'M3'};
+  const [frame]=staged(input(id,{compatibility:structuredClone(legacy)}));
+  assert.equal(frame.weight_g,72.2);
+  assert.equal(frame.wheelbase_mm,210);
+  assert.equal(frame.arm_configuration,'deadcat');
+  assert.deepEqual(frame.compatibility,{fc_mounting_patterns_mm:[20],motor_mount_hole_spacing_mm:12,motor_mount_bolt_size:'M2'});
+  frame.compatibility.fc_mounting_patterns_mm.push(25.5);
+  assert.deepEqual(frame.fc_mounting_patterns_mm,[20]);
+  for (const revision of [{wheelbase_mm:222},{image_file:'rekon5-o3.jpg'},{sku:'O3'},
+      {name:frame.name+' O3'},{compatibility:{fc_mounting_patterns_mm:[30.5]}},
+      {schema_data:{weight_g:106,motor_mount_bolt_size:'M4'}}]) {
+    const [other]=staged(input(id,revision));
+    assert.equal(other.weight_g,null);
+    assert.equal(other.wheelbase_mm,revision.wheelbase_mm ?? 220);
+    assert.deepEqual(other.fc_mounting_patterns_mm,[25.5,30.5]);
+  }
+});

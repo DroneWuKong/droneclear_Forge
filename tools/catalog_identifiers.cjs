@@ -1,3 +1,5 @@
+const {isDeepStrictEqual} = require('node:util');
+
 // Keep retailer SKUs and barcode digits as strings. In particular, a leading zero
 // is significant. A valid check digit alone is not product identification.
 function validGtin(code) {
@@ -20,18 +22,22 @@ const corrections = {
   cell_count_max: [null,1,6,8],
   mounting_pattern_mm: [null],
   mounting_hole_size: [null,'M3'],
-  wheelbase_mm: [225,255.4,262.6],
+  wheelbase_mm: [210,225,255.4,262.6],
+  fc_mounting_patterns_mm: [[20]],
+  motor_mount_hole_spacing_mm: [12],
+  motor_mount_bolt_size: ['M2'],
+  arm_configuration: ['deadcat'],
 };
 
-function applyCorrections(part, sku, expected, overrides) {
+function applyCorrections(part, verified, expected, overrides) {
   const changes = Object.entries(overrides || {});
   // Check every field before mutating any of the three representations.
   for (const [key,value] of changes) {
-    if (!sku || !expected.manufacturer || !Object.hasOwn(expected,key) ||
-        !Object.hasOwn(corrections,key) || !corrections[key].includes(value))
+    if (!verified || !expected.manufacturer || !Object.hasOwn(expected,key) ||
+        !Object.hasOwn(corrections,key) || !corrections[key].some(valid=>isDeepStrictEqual(valid,value)))
       throw Error('Invalid catalog correction for ' + part.pid);
     if ([part.compatibility, part.schema_data].some(data =>
-        data?.[key] != null && data[key] !== expected[key] && data[key] !== value)) return false;
+        data?.[key] != null && !isDeepStrictEqual(data[key],expected[key]) && !isDeepStrictEqual(data[key],value))) return false;
   }
   for (const [key,value] of changes) {
     for (const target of [part, part.schema_data, part.compatibility]) {
@@ -42,7 +48,7 @@ function applyCorrections(part, sku, expected, overrides) {
           if (Array.isArray(target[keys])) target[keys] = target[keys].filter(k=>k !== key);
         }
       } else {
-        target[key] = value;
+        target[key] = Array.isArray(value) ? [...value] : value;
       }
     }
     // Battery envelopes in legacy stacks repeat the inferred cell limits in volts.
@@ -78,12 +84,17 @@ function identifyProduct(part, record) {
       ((part_number || model) && !safe(reference)) || (board && !safe(board))) {
     throw Error('Invalid catalog identifiers for ' + part.pid);
   }
-  if (!Object.entries(expected).every(([key,value]) => part[key] === value)) return false;
+  if (!Object.entries(expected).every(([key,value]) => isDeepStrictEqual(part[key],value))) return false;
   // Never reuse evidence when the source starts supplying a different code.
   for (const [key,value] of Object.entries({sku,gtin,part_number,mpn:part_number})) {
     if (value && part[key] != null && String(part[key]) !== value) return false;
   }
-  if (record.overrides && !applyCorrections(part, sku, expected, record.overrides)) return false;
+  // Identify an archived frame without a SKU by its model, listing photo and description.
+  // Reconciliation already checks the complete listing URL and title before calling this function.
+  if (!sku && record.overrides && (part.sku || part.gtin || part.mpn || part.part_number)) return false;
+  const matchedFrame = expected.category === 'frames' && model && part.name?.includes(model) &&
+    expected.image_file && expected.description;
+  if (record.overrides && !applyCorrections(part, sku || matchedFrame, expected, record.overrides)) return false;
   part.catalog_identifiers = {
     ...(sku && {sku,listing}), ...(gtin && {gtin}),
     ...(part_number && {part_number}), ...(model && {model}),
