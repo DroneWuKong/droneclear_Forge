@@ -237,6 +237,7 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
         return catalog
 
     def fake_git(command, **kwargs):
+        assert kwargs['env']['GIT_LFS_SKIP_SMUDGE'] == '1'
         if command[1] == 'clone':
             for directory in ['research', 'data']:
                 shutil.copytree(root / directory, Path(command[-1]) / directory)

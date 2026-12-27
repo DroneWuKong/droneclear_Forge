@@ -2084,7 +2084,8 @@ def sync_handbook_data(data_ref=None):
     if not data_ref or not re.fullmatch(r'[0-9a-fA-F]{40}', data_ref):
         raise ValueError('Online builds require an immutable 40-character --data-ref')
     clone_url = DATA_REPO
-    git_env = os.environ.copy()
+    # The site publishes the doctrine index's provenance, never its vector bytes.
+    git_env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1'}
     pat = git_env.get('GITHUB_PAT', '')
     if pat:
         auth = base64.b64encode(('x-access-token:' + pat).encode()).decode()
@@ -2536,7 +2537,8 @@ def sync_private_dossiers():
     ref = os.environ.get('PATTERNS_PINNED_DATA_REF', '')
     if not re.fullmatch(r'[0-9a-fA-F]{40}', ref):
         raise ValueError('Private export requires --data-ref')
-    git_env = os.environ.copy()
+    # This fresh checkout also sees data/doctrine/index.npy. Leave it as a pointer.
+    git_env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1'}
     auth = base64.b64encode(('x-access-token:' + pat).encode()).decode()
     git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/.extraheader',
                    GIT_CONFIG_VALUE_0='Authorization: Basic ' + auth)
