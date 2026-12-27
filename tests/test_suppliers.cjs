@@ -30,6 +30,18 @@ test('supplier text and links cannot inject markup or javascript',()=>{
   assert.ok(!html.includes('<img'));
   assert.ok(!html.includes('javascript:'));
 });
+test('FPV24 cards open the observed option of a shared product page',()=>{
+  const source_url='https://www.fpv24.com/en/propeller';
+  const requested_url='https://www.fpv24.com/en/gemfan/propeller-black';
+  const option={...offer,supplier_id:'SUP-DE-FPV24',source_url,requested_url};
+  const link=row=>ui.offerCard(row,[],'original',fx).match(/href="([^"]+)" target="_blank"/)[1];
+  assert.equal(link(option),requested_url);
+  for(const url of [undefined,'https://elsewhere.example/en/shop/item','https://www.fpv24.com/en/cart/add',requested_url+'?q=1']){
+    assert.equal(link({...option,requested_url:url}),source_url);
+  }
+  assert.equal(link({...option,supplier_id:'OTHER'}),source_url);
+  assert.equal(link({...option,source_url:source_url+'/default'}),source_url+'/default');
+});
 test('supplier research records retain semantics and source observation date',()=>{
   const records=ask.supplierRecords({suppliers:[{id:'SUP-DE-1',name:'Shop',country:'DE',identity_status:'supplier_reported',identity_source:'https://shop.example/legal'}]},{offers:[offer]},{changes:[]});
   assert.equal(records.length,2);

@@ -74,11 +74,20 @@
     const options=['original',...Object.keys(fx.rates||{}).sort()];
     return `<label>Display currency <select data-supplier-currency>${options.map(c=>`<option value="${escape(c)}" ${c===selected?'selected':''}>${c==='original'?'Original':escape(c)}</option>`).join('')}</select></label>`;
   }
+  function listingUrl(offer) {
+    const source = safeUrl(offer.source_url);
+    // FPV24's shared canonical page opens the default SKU. Link to the observed option.
+    if (offer.supplier_id === 'SUP-DE-FPV24' && /^https:\/\/www\.fpv24\.com\/en\/[a-z0-9-]+$/.test(source)
+        && /^https:\/\/www\.fpv24\.com\/en\/(?!page\/|c\/|s\/|auth\/|checkout\/|account\/|wishlist\/|cart\/)[a-z0-9-]+\/[a-z0-9-]+$/.test(offer.requested_url)) {
+      return safeUrl(offer.requested_url);
+    }
+    return source;
+  }
   function offerCard(offer, profiles, currency, fx) {
     const supplier=profiles.find(s=>s.id===offer.supplier_id);
     const original=convert(offer.price,'original',fx), converted=convert(offer.price,currency,fx);
     const displayed=converted || original;
-    const source=safeUrl(offer.source_url);
+    const source=listingUrl(offer);
     return `<article class="supplier-offer"><h3>${escape(offer.identity.name)}</h3>
       <p><a href="/suppliers/?supplier=${encodeURIComponent(offer.supplier_id)}">${escape(supplier?.name || offer.supplier_id)}</a> · ${escape(supplier?.country || 'Location unknown')}</p>
       <p class="supplier-price">${escape(format(displayed))}</p>
