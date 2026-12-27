@@ -1897,3 +1897,27 @@ test('Original BETAFPV Micro ratings are specific to the 500 mW module and band'
   assert.equal(staged(input(watt))[0].weight_g,null);
   assert.equal(staged(input(second))[0].weight_g,54.8);
 });
+
+test('Brave 55A ESC uses the board mass and keeps the conflicting readings', () => {
+  const pid = 'ESC-1149';
+  const [board] = staged(input(pid));
+  assert.equal(values.weight(board), 18);
+  assert.equal(board.schema_data.weight_g, 18);
+  assert.deepEqual(board.catalog_review.weight_g.prior, [25, 21]);
+  assert.match(board.catalog_review.weight_g.source, /Rotor_Riot_-_Brave_ESC_.*pdf/);
+  assert.match(board.catalog_review.weight_g.note, /74 g package/);
+  assert.equal(board.catalog_conflicts, undefined);
+  assert.equal(values.weight(staged(input(pid, {name:'Brave F7 Flight Controller'}))[0]), null);
+});
+
+test('XING 2208 Camo 2150KV uses the factory leads and retains the trimmed reading', () => {
+  const pid = 'MTR-1269';
+  const [motor] = staged(input(pid));
+  assert.equal(values.weight(motor), 37.8);
+  assert.equal(motor.schema_data.weight_g, 37.8);
+  assert.deepEqual(motor.catalog_review.weight_g.prior, [32, 38]);
+  assert.match(motor.catalog_review.weight_g.source, /ifb006263-iflight-xing-2208-2150kv-camo/);
+  assert.match(motor.catalog_review.weight_g.note, /35.4 g with 50 mm wires/);
+  assert.equal(motor.catalog_conflicts, undefined);
+  assert.equal(values.weight(staged(input(pid, {name:'iFlight XING2208 Camouflage 2450KV'}))[0]), null);
+});
