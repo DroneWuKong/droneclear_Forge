@@ -133,7 +133,7 @@ test('radio profiles distinguish registry hardware, integrated radios and direct
     if (['generic','integrated','directory'].includes(h.kind)) assert.equal(values.weight(p),null);
   }
   assert.equal(registry.filter(p=>p.catalog_hardware.kind==='generic').length,35);
-  assert.equal(registry.filter(p=>p.catalog_hardware.kind==='integrated').length,18);
+  assert.equal(registry.filter(p=>p.catalog_hardware.kind==='integrated').length,19);
   assert.match(index.get('TX-MAFIA-RADIOMAS-tx16s').catalog_hardware.model,/TX16S MK2/);
   assert.equal(index.get('RX-MAFIA-RADIOMAS-br3').weight_g,5.5);
   const ep = index.get('RX-MAFIA-HAPPYMOD-ep');
@@ -486,6 +486,37 @@ test('the onboard receiver follows its measured board or selected connector opti
     assert.equal(other.weight_g,null);
     assert.equal(other.cell_count_max,6);
   }
+});
+
+test('Hummingbird V2 receiver shares only its measured stack mass', () => {
+  const id = 'RX-MAFIA-NEWBEEDR-c324d';
+  const stack = 'STK-1089';
+  const assembly = (extra={}) => input(stack,{category:'stacks',manufacturer:'NewBeeDrone',...extra});
+  const [receiver,host] = staged(input(id),assembly());
+  assert.equal(receiver.catalog_hardware.target,'newbeedrone.rx_2400.c324d');
+  assert.equal(receiver.catalog_hardware.kind,'integrated');
+  assert.equal(receiver.weight_g,null);
+  assert.deepEqual(receiver.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+  assert.deepEqual(receiver.catalog_review.weight_g.hosts,[stack]);
+  const rows = values.rows([{pid:id},{pid:stack}],[receiver,host]);
+  assert.equal(values.totals(rows).weight,18.7);
+  assert.equal(values.totals(rows).unknownWeights,0);
+  assert.match(values.csv(rows),/Included in STK-1089/);
+  for (const change of [{category:'flight_controllers'},{manufacturer:'other'},
+    {link:'https://example.org/revised'},{name:'Hummingbird 200 V3'}]) {
+    const [stale] = staged(input(id),assembly(change));
+    assert.deepEqual(stale.catalog_review.weight_g.hosts,[]);
+  }
+  for (const change of [{platform:'esp8285'},{lua_name:'NBD 2400RX'},
+    {freq_band_raw:'900'},{layout_file:'Generic C3 2400.json'}]) {
+    const [other] = staged(input(id,change));
+    assert.deepEqual(other.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+    assert.equal(other.catalog_hardware,undefined);
+  }
+  const [standalone] = staged(input('RX-MAFIA-NEWBEEDR-rx24d'));
+  assert.equal(values.weight(standalone),1.6);
+  assert.equal(values.totals(values.rows([{pid:id}],[receiver])).unknownWeights,1);
+  assert.equal(values.totals(values.rows([{pid:id,qty:2},{pid:stack}],[receiver,host])).unknownWeights,1);
 });
 
 test('included handset targets require the matched radio and leave an absent handset unweighed', () => {

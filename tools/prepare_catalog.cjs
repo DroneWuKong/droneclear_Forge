@@ -378,7 +378,8 @@ function prepare(db) {
     record.hosts = entry.scope.hosts.filter(host => {
       const item = ids.get(host.pid);
       return item && item.name === host.name && (item.link || item.url) === host.listing &&
-        item.category === 'flight_controllers' && item.manufacturer === entry.hardware.expected.manufacturer &&
+        item.category === (host.category ?? 'flight_controllers') &&
+        item.manufacturer === entry.hardware.expected.manufacturer &&
         item.catalog_review?.weight_g?.status === 'supported' && values.weight(item) != null;
     }).map(host => host.pid);
   }
