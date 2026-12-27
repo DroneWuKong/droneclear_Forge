@@ -8,6 +8,7 @@ import {gunzipSync} from 'node:zlib';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
 import {Miniflare, convertV4MiniflareOptions} from 'miniflare';
+import researchRows from '../workers/research-rows.cjs';
 import builder from '../tools/build_research_index.cjs';
 import ask from '../forge-source/ask-pie-retrieval.js';
 import {loadActiveRetrievalPolicy} from '../workers/retrieval-policy.mjs';
@@ -29,14 +30,16 @@ test('workerd and real asset binding preserve an oversized research corpus and i
     }
     const metadata=JSON.parse(fs.readFileSync(path.join(inputDir,'research_index.metadata.json')));
     const compressed=fs.readFileSync(path.join(inputDir,'research_index.json.gzip'));
-    const raw=gunzipSync(compressed), index=JSON.parse(raw);
+    const raw=gunzipSync(compressed), index=researchRows.decode(JSON.parse(raw));
     assert.ok(raw.length>25*1024*1024);
     assert.ok(compressed.length<=25*1024*1024);
     assert.equal(raw.length,metadata.uncompressed_bytes);
     assert.equal(createHash('sha256').update(raw).digest('hex'),metadata.sha256);
     const rebuilt=builder.buildResearchIndex(inputDir,{generatedAt:index.meta.generated_at,revision:index.meta.requested_publication_revision});
     assert.deepEqual(index,rebuilt);
-    const articles=JSON.parse(fs.readFileSync(path.join(inputDir,'intel_articles.json')));
+    const articleFile=path.join(inputDir,'intel_articles.json');
+    const articles=JSON.parse(fs.existsSync(articleFile+'.gzip')
+      ? gunzipSync(fs.readFileSync(articleFile+'.gzip')) : fs.readFileSync(articleFile));
     // The established generator removes exact duplicate compact rows. Transport
     // preserves its entire output and every original source identity, including
     // source corpora that repeat an identical article more than once.

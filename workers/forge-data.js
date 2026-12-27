@@ -1,3 +1,4 @@
+import researchRows from './research-rows.cjs';
 import freshnessPolicy from '../forge-source/data-freshness.js';
 import { timingSafeEqual } from './_auth.js';
 import { projectDataset } from './forge-data-projections.mjs';
@@ -197,7 +198,9 @@ async function serveParsed(data, type, source, params, raw, env, context) {
 
 async function parseAndServe(raw, type, source, params, env, context) {
   try {
-    return await serveParsed(JSON.parse(raw), type, source, params, raw, env, context);
+    const parsed = JSON.parse(raw);
+    const data = type === 'research_index' ? researchRows.decode(parsed) : parsed;
+    return await serveParsed(data, type, source, params, raw, env, context);
   } catch (error) {
     if (error?.code === 'DATASET_PUBLICATION_CONTROL') return resp({error:`Dataset ${type} failed publication controls`,type,source,details:error.validationErrors,action:'Publish a validated artifact before retrying.'},503,{'X-Data-Source':source});
     return resp(

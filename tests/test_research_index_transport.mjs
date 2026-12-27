@@ -179,3 +179,26 @@ test('build accepts the same verified JSON from the compressed Pages publication
     assert.throws(()=>builder.buildResearchIndex(dir,options),/integrity/);
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('above the decoded limit, compact repeated fields without changing source detail or ranking',async()=>{
+  const index=fixture();
+  index.records[1].citations[0].title='Independent citation title';
+  index.records[2].searchText='A search field that does not start with the title';
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'research-shared-'));
+  try {
+    const output=path.join(dir,'research_index.json');
+    const decoded=Buffer.byteLength(JSON.stringify(index))-1;
+    builder.writeResearchIndex(index,output,{encoded:1500,decoded});
+    const data={gzip:fs.readFileSync(output+'.gzip'),metadata:fs.readFileSync(path.join(dir,'research_index.metadata.json'))};
+    assert.equal(JSON.parse(gunzipSync(data.gzip)).row_encoding,'shared-fields-v1');
+    for (const query of ['record=article:1','q=Shahed','view=summary']) {
+      const result=await worker.fetch(new Request('https://site.test/api/data?type=research_index&'+query),{ASSETS:assets(data)});
+      assert.equal(result.status,200);
+      const payload=await result.json();
+      const policy=await loadActiveRetrievalPolicy({},'research-index-v1');
+      const expected=ask.projectResearch(index,new URLSearchParams(query),query.startsWith('q=') ?
+        {retrievalPolicy:policy.runtime,policyReceipt:policy.receipt}:undefined);
+      assert.deepEqual(payload.data,JSON.parse(JSON.stringify(expected)));
+    }
+  } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});
