@@ -125,7 +125,7 @@ test('radio profiles distinguish registry hardware, integrated radios and direct
   assert.equal(original.length,229);
   const registry = original.filter(p=>p.catalog_hardware.registry);
   assert.equal(new Set(registry.map(p=>p.catalog_hardware.target)).size,207);
-  assert.equal(registry.filter(p=>p.catalog_hardware.official).length,151);
+  assert.equal(registry.filter(p=>p.catalog_hardware.official).length,152);
   for (const p of original) {
     const h = p.catalog_hardware;
     if (h.target) assert.match(h.registry,/\/blob\/[a-f0-9]{40}\/targets\.json#L\d+$/);
@@ -2031,5 +2031,29 @@ test('the four-board combo keeps the same mass under both matching category list
     const [,different] = staged(structuredClone(original),{...structuredClone(esc), ...change});
     assert.equal(values.weight(different),11);
     assert.equal(different.catalog_same_product,undefined);
+  }
+});
+
+test('the archived DAKE 900RX identifies just the original detachable-antenna receiver', () => {
+  const id='RX-MAFIA-DAKEFPV-rx900';
+  const [board] = staged(input(id));
+  assert.equal(values.weight(board),0.8);
+  assert.equal(board.schema_data.weight_g,0.8);
+  assert.deepEqual(board.catalog_review.weight_g.prior,[4,1]);
+  assert.match(board.catalog_review.weight_g.note,/GR-90-010-026/);
+  assert.match(board.catalog_review.weight_g.source,/prom[.]ua/);
+  assert.equal(board.catalog_hardware.kind,'product');
+  assert.equal(board.catalog_hardware.target,parts[id].hardware.target);
+  assert.ok(board.catalog_hardware.official.endsWith('#L833'));
+  assert.equal(board.frequency,'900 MHz');
+  assert.equal(board.frequency_ghz,0.9);
+  assert.equal(board.catalog_conflicts,undefined);
+  for (const drift of [{lua_name:'DAKE Nano 2G4'}, {lua_name:'DAKE SuperD 900'},
+    {manufacturer:'other'}, {category:'transmitters'}, {frequency:'2.4 GHz'},
+    {freq_band_raw:'2400'}, {platform:'esp8285'}, {firmware:'alternate'}, {layout_file:'other.json'}]) {
+    const [unknown] = staged(input(id,drift));
+    assert.equal(values.weight(unknown),null);
+    assert.deepEqual(unknown.catalog_conflicts.weight_g,[4,1]);
+    assert.equal(unknown.catalog_hardware,undefined);
   }
 });
