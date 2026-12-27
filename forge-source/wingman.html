@@ -2573,7 +2573,7 @@ async function send() {
     const selected = provider;
     const evidence = await patterns.evidence(inquiry, shared);
     if (provider !== selected || (shared && proxySecret !== shared)) throw new Error('Access settings changed. Please resend your question.');
-    const {prompt, sources} = WingmanEvidence.pack(evidence, buildPrompt(txt, hasImages));
+    const {prompt, sources, coverage} = WingmanEvidence.pack(evidence, buildPrompt(txt, hasImages));
 
     const source = sources.find(s=>s.kind==='Owner report');
     if (shared && source && evidence.ownerSummary) saved = {source,summary:evidence.ownerSummary,shared,selected};
@@ -2749,7 +2749,7 @@ async function send() {
       throw new Error('Access settings changed. Please resend your question.');
     }
     if (!direct) {
-      const formatted = WingmanEvidence.formatAnswer(text, sources);
+      const formatted = WingmanEvidence.formatAnswer(text, sources, coverage);
       text = formatted.text;
       const citations = formatted.citations;
       const unverified = sources.length > 0 && !citations.length;

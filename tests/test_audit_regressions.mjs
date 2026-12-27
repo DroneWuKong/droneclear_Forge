@@ -397,7 +397,7 @@ test('Wingman resolves observed Groq citation formats, preserving literal source
   const flag={ref:'S1',kind:'Flag',id:'publisher-OBS-a111',date:'2026-03-02'};
   const article={ref:'S2',kind:'Article',url:'https://example.org/a'};
   const records=[flag,article];
-  for (const ref of ['[Source: S1]','[\u200bS1】','【S1\u200b】','【S1】','［S1］','(source S1)','[s1]']) {
+  for (const ref of ['[Cited: S1]','[Source: S1]','[\u200bS1】','【S1\u200b】','【S1】','［S1］','(source S1)','[s1]']) {
     const answer=WingmanEvidence.formatAnswer('publisher‑OBS‑a111 2026‑03‑02 '+ref,records);
     assert.equal(answer.text,'publisher-OBS-a111 2026-03-02 [S1]');
     assert.deepEqual(answer.citations,[flag]);
@@ -515,4 +515,72 @@ test('Groq draws from available capacity only, retries an uncited report once an
   code='shared_limit';
   assert.equal((await ask()).directReport,true);
   assert.equal(backupCalls,2);
+});
+
+function flagEdition(count=6) {
+  const date='2026-03-04';
+  const flag=(id,title,change_kind,overrides={})=>({id,title,change_kind,changed_at:date,
+    evidence_window:'recent',source_published_at:'2026-03-02',...overrides});
+  const entries=[
+    flag('correction','Procurement correction','deescalated'),
+    flag('cca','CCA program velocity','unchanged',{last_verified:date}),
+    flag('older','Older program','changed',{changed_at:'2026-03-03'}),
+    flag('stable','Stable count','unchanged'),
+    flag('old-1','Anzu Robotics - your solution','unchanged',{evidence_window:'background'}),
+    flag('followup-001','TX AG v. Anzu lawsuit','unchanged',{evidence_window:'background',source_published_at:'2026-02-19'}),
+    flag('back','Historical adjustment','changed',{evidence_window:'background'}),
+    ...Array.from({length:count},(_,i)=>flag('item-'+i,'New item '+i,'new',{detail:'🛩'.repeat(150)}))];
+  return {pie_brief:{date,headline:'Brief',delta_summary:{new_flags:count},flag_ids:entries.map(r=>r.id)},
+    flags:WingmanEvidence.index('flags',entries)};
+}
+
+test('Wingman accounts for the full new cohort and discloses missing, mismatched or oversized evidence',()=>{
+  const ask=feeds=>WingmanEvidence.pack(WingmanEvidence.select(feeds,
+    'Cross-check the daily brief against flags. List each new one with its ID.'),'');
+  for (const n of [0,5,6]) {
+    const {coverage,sources,prompt}=ask(flagEdition(n));
+    assert.ok(coverage.complete && coverage.supplied===n);
+    assert.equal(sources.length,n+1);
+    assert.ok(sources.slice(1).every(s=>s.section==='New this edition'));
+    assert.ok(prompt.includes('Brief count '+n));
+  }
+  const feeds=flagEdition();
+  feeds.pie_brief.flag_ids.pop();
+  assert.equal(ask(feeds).coverage.complete,false);
+  feeds.flags.pop();
+  const {coverage,sources}=ask(feeds);
+  assert.equal(coverage.complete,false);
+  const shown=WingmanEvidence.formatAnswer('Only item-0 [S2]',sources,coverage);
+  assert.match(shown.text,/Coverage unverified/);
+  assert.match(shown.text,/item-4/);
+  assert.equal(shown.citations.length,5);
+  assert.equal(ask({...feeds,flags:null}).coverage.available,null);
+  assert.equal(ask({...feeds,pie_brief:null}).coverage.complete,false);
+  const large=ask(flagEdition(120));
+  assert.ok(!large.coverage.complete && large.coverage.supplied<120);
+  assert.ok(Buffer.byteLength(JSON.stringify(large.prompt))<16000);
+  for (const line of large.prompt.split('\n').filter(s=>s.startsWith('{'))) assert.ok(JSON.parse(line).ref);
+});
+
+test('Wingman isolates current changes, standing watch, and explicitly named historical records',()=>{
+  const feeds=flagEdition();
+  const flags=q=>WingmanEvidence.select(feeds,q).rows.filter(r=>r.kind==='Flag');
+  const only=flags('Give three examples of unchanged standing watch flags. Exclude new and materially changed items.');
+  assert.equal(only.length,3);
+  assert.ok(only.every(r=>r.section==='Standing watch' && r.window==='recent'));
+  const mix=flags('Separate new or materially changed developments from standing watch flags. Include the CCA program.');
+  assert.ok(mix.find(r=>r.id==='correction')?.section==='Material change');
+  assert.ok(mix.find(r=>r.id==='item-0')?.section==='New this edition');
+  assert.equal(mix.find(r=>r.section==='Standing watch').id,'cca');
+  assert.ok(mix.findIndex(r=>r.id==='cca')>mix.findIndex(r=>r.id==='correction'));
+  for(const query of ['Texas AG v. Anzu follow-up','TX Attorney General v. Anzu','followup-001']) {
+    const result=flags('Check the '+query+' flag. New developments or standing watch?');
+    assert.deepEqual(result.map(r=>r.id),['followup-001']);
+    assert.equal(result[0].date,'2026-02-19');
+  }
+  const both=flags("What's new today? Also check Texas AG and Anzu Robotics. Cite your sources.");
+  assert.ok(both[0].section==='Material change' || both[0].section==='New this edition');
+  assert.equal(both.at(-1).id,'followup-001');
+  assert.equal(both.at(-1).section,'Historical background');
+  assert.ok(flags('What flags deserve attention today?').every(r=>r.window!=='background' && r.section!=='Standing watch'));
 });
