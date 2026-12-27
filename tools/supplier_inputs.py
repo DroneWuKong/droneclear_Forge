@@ -70,11 +70,17 @@ def validate_supplier_inputs(data_dir):
         price = row.get('price', {})
         if price.get('tax') not in ('included', 'excluded', 'unknown'):
             raise ValueError('Unknown supplier tax semantics')
+        if price.get('amount') is None and price.get('amount_max') is not None:
+            raise ValueError('Supplier price range requires a minimum')
         if price.get('amount') is not None:
             try:
                 amount = Decimal(str(price['amount']))
                 if not amount.is_finite() or amount < 0 or not re.fullmatch('[A-Z]{3}', str(price.get('currency', ''))):
                     raise ValueError('Invalid supplier amount/currency')
+                if price.get('amount_max') is not None:
+                    maximum = Decimal(str(price['amount_max']))
+                    if not maximum.is_finite() or maximum <= amount:
+                        raise ValueError('Invalid supplier price range')
             except InvalidOperation as exc:
                 raise ValueError('Invalid supplier amount') from exc
         for key in ('ships_from', 'shipping_destinations'):

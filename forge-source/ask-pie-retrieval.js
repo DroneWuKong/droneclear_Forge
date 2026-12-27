@@ -371,6 +371,10 @@
       semantics:type === 'prediction' ? 'Forecast or preserved legacy judgment. Probability is not evidence confidence. Review the issued criteria and cohort before evaluating it.' : 'Indexed reference. Relationships require their own evidence; a matching name does not establish ownership, supply, or installation.'
     }));
   }
+  function supplierPrice({amount,amount_max,currency}) {
+    if (amount == null) return 'Price unknown';
+    return amount_max == null ? `${amount} ${currency}` : `${amount}–${amount_max} ${currency}`;
+  }
   function supplierRecords(profiles, offers, changes) {
     const suppliers=profiles?.suppliers || [], byId=new Map(suppliers.map(s=>[s.id,s]));
     const observation='Supplier-reported observation with dated source evidence. It is not independently verified inventory, a procurement advisory, or a compliance determination.';
@@ -380,7 +384,7 @@
       date:row.identity_checked_at || row.discovered_at,source:row.name,destination:row.identity_source,
       citations:[{url:safeHttpUrl(row.identity_source),title:row.name,source:row.name,date:row.identity_checked_at || row.discovered_at,kind:'Supplier identity source'}],semantics:observation}));
     for(const row of offers?.offers || []) records.push(makeRecord('supplier_offer',row,{
-      id:row.offer_id,title:row.identity.name,summary:`${byId.get(row.supplier_id)?.name || row.supplier_id}: ${row.price.amount ?? 'Price unknown'} ${row.price.currency || ''}; reported ${row.availability.status}; observed ${row.observed_at}; expires ${row.expires_at}. ${row.part_id?'Catalog match ('+(row.match_status || 'exact')+') '+row.part_id:'Component match awaiting review'}.`,
+      id:row.offer_id,title:row.identity.name,summary:`${byId.get(row.supplier_id)?.name || row.supplier_id}: ${supplierPrice(row.price)}; reported ${row.availability.status}; observed ${row.observed_at}; expires ${row.expires_at}. ${row.part_id?'Catalog match ('+(row.match_status || 'exact')+') '+row.part_id:'Component match awaiting review'}.`,
       date:row.observed_at,source:byId.get(row.supplier_id)?.name || row.supplier_id,destination:row.source_url,
       citations:[{url:safeHttpUrl(row.source_url),title:row.identity.name,date:row.observed_at,kind:'Supplier listing'}],semantics:observation}));
     for(const row of changes?.changes || []) records.push(makeRecord('supplier_change',row,{

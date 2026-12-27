@@ -51,6 +51,12 @@ class SupplierInputTests(unittest.TestCase):
              'ships_from':[],'shipping_destinations':[], 'provenance':'public_supplier_page'}
         self.write_offer(row)
         self.assertTrue(validate_supplier_inputs(self.root))
+        self.write_offer(dict(row, price=dict(row['price'], amount_max='31.50')))
+        self.assertTrue(validate_supplier_inputs(self.root))
+        for low, high in ((None, '20'), ('20', '19.99'), ('20', '20'), ('20', 'Infinity'), ('20', 'bad')):
+            with self.subTest(low=low, high=high):
+                self.write_offer(dict(row, price=dict(row['price'], amount=low, amount_max=high)))
+                with self.assertRaises(ValueError): validate_supplier_inputs(self.root)
         for key, value in [('evidence_sha256','bad'),('expires_at','2026-10-26T09:00:00Z'),
                            ('source_url','javascript:alert(1)'),('ships_from','DE'),
                            ('price',{'amount':'NaN','currency':'EUR','tax':'unknown'})]:
