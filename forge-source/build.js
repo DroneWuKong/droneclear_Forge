@@ -182,10 +182,21 @@ function getBuildWarnings(buildState) {
     const { frames: frame, propellers: props, flight_controllers: fc, motors, escs: esc, batteries: bat, video_transmitters: vtx, fpv_cameras: cam, stacks: stack } = buildState;
 
     // Helper: get effective FC and ESC (either standalone or from stack)
-    // Spread flat stack.schema_data first (scraped stacks store mounting_pattern_mm etc. there),
-    // then override with fc/esc-specific sub-objects and the shared compatibility block.
-    const effectiveFc = fc || (stack ? { schema_data: { ...(stack.schema_data || {}), ...(stack.schema_data?.fc || {}), compatibility: stack.schema_data?.compatibility || {} }, pid: stack.pid } : null);
-    const effectiveEsc = esc || (stack ? { schema_data: { ...(stack.schema_data || {}), ...(stack.schema_data?.esc || {}), compatibility: stack.schema_data?.compatibility || {} }, pid: stack.pid } : null);
+    // Stacks can have the compatibility block at the top level. Apply board
+    // limits first and let the assembled stack narrow them where needed.
+    function stackBoard(kind) {
+        if (!stack) return null;
+        const schema = stack.schema_data || {};
+        const board = schema[kind] || {};
+        const compatibility = {
+            ...board.compatibility,
+            ...stack.compatibility,
+            ...schema.compatibility
+        };
+        return { pid: stack.pid, schema_data: { ...schema, ...board, compatibility } };
+    }
+    const effectiveFc = fc || stackBoard('fc');
+    const effectiveEsc = esc || stackBoard('esc');
 
     // 1. Propeller size vs frame max
     if (frame && props) {

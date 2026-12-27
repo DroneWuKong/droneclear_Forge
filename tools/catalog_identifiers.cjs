@@ -13,11 +13,11 @@ const corrections = {
   gain_dbi: [5.4],
   antenna_type: ['directional'],
   hub_type: ['standard'],
-  cell_count_min: [null,1,3],
-  imu: ['MPU6500','MPU6000'],
+  cell_count_min: [null,1,3,4],
+  imu: ['MPU6500','MPU6000','ICM42688P','BMI270'],
   esc_firmware: ['Bluejay'],
   esc_current_a: [45],
-  cell_count_max: [null,1,8],
+  cell_count_max: [null,1,6,8],
   mounting_pattern_mm: [null],
   mounting_hole_size: [null,'M3'],
   wheelbase_mm: [225,255.4,262.6],
@@ -44,6 +44,16 @@ function applyCorrections(part, sku, expected, overrides) {
       } else {
         target[key] = value;
       }
+    }
+    // Battery envelopes in legacy stacks repeat the inferred cell limits in volts.
+    // Only update values that still follow the original per-cell conversion.
+    if (part.category === 'stacks' && value !== null && (key === 'cell_count_min' || key === 'cell_count_max')) {
+      const min = key === 'cell_count_min';
+      const volts = min ? 'voltage_min_v' : 'voltage_max_v';
+      const rate = min ? 3 : 4.35;
+      const limits = part.compatibility;
+      if (limits?.[volts] === Number((expected[key] * rate).toFixed(2)))
+        limits[volts] = Number((value * rate).toFixed(2));
     }
     if (key === 'hub_type' && Array.isArray(part.tags))
       part.tags = part.tags.filter(tag=>tag !== expected.hub_type.toLowerCase());

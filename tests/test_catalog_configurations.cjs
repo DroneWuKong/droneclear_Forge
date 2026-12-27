@@ -770,3 +770,68 @@ test('Gemfan bullnose parts match the bore, blade count and material before corr
     assert.equal(item.description,'New dimensions for an updated mold.');
   }
 });
+
+test('board weights stay tied to the selected controller, current and installation scope', () => {
+  const cases = [
+    ['STK-1002',19,'M3','MPU6000'],
+    ['STK-1008',21.8,'M3','ICM42688P'],
+    ['STK-1095',23.8,'M3','ICM42688P'],
+    ['STK-1014',16.3,'M2','ICM42688'],
+    ['STK-1015',24.9,'M3','ICM42688'],
+    ['STK-1023',13.2,'M2','MPU6000'],
+    ['STK-1030',59,'M3','BMI270'],
+    ['STK-1091',21.6,'M2','ICM42688P']
+  ];
+  for (const [pid,grams,mount,imu] of cases) {
+    const [board]=staged(input(pid,{category:'stacks'}));
+    assert.equal(values.weight(board),grams,pid);
+    assert.equal(board.mounting_hole_size,mount,pid);
+    assert.equal(board.imu,imu,pid);
+    assert.deepEqual(board.catalog_review.weight_g.prior,parts[pid].weight_g.prior);
+    for (const changed of [{imu:'unreviewed'},{sku:'other-board'},{esc_current_a:99},{cell_count_max:12}]) {
+      const [stale]=staged(input(pid,changed));
+      assert.equal(values.weight(stale),null,pid);
+      assert.deepEqual(stale.catalog_conflicts.weight_g,parts[pid].weight_g.prior);
+    }
+  }
+  const [unknown]=staged(input('STK-1025'));
+  assert.equal(values.weight(unknown),null);
+  assert.match(unknown.catalog_review.weight_g.note,/14\.5 g/);
+});
+
+test('a stack follows the limiting ESC and rejects stale battery and IMU corrections atomically', () => {
+  const original={cell_count_min:3,cell_count_max:8,voltage_min_v:9,voltage_max_v:34.8};
+  for (const pid of ['STK-1008','STK-1095']) {
+    const [kit]=staged(input(pid,{category:'stacks',compatibility:{...original}}));
+    assert.deepEqual([kit.cell_count_min,kit.cell_count_max],[4,6]);
+    assert.deepEqual(kit.compatibility,{cell_count_min:4,cell_count_max:6,voltage_min_v:12,voltage_max_v:26.1});
+    const [changed]=staged(input(pid,{category:'stacks',compatibility:{...original,cell_count_max:5}}));
+    assert.equal(changed.imu,'BMI270');
+    assert.equal(changed.cell_count_min,3);
+    assert.equal(changed.compatibility.cell_count_max,5);
+    assert.equal(values.weight(changed),null);
+  }
+  const [mini]=staged(input('STK-1014',{category:'stacks',
+    compatibility:{cell_count_min:2,voltage_min_v:7.4,cell_count_max:6}}));
+  assert.equal(mini.cell_count_min,3);
+  assert.equal(mini.compatibility.voltage_min_v,7.4);
+  assert.equal(values.weight(staged(input('STK-1015',{esc_firmware:'BLHeli_32'}))[0]),null);
+});
+
+test('battery checks read stack limits even when schema_data contains only a mass', () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  const code=fs.readFileSync(require.resolve('../forge-source/build.js'),'utf8');
+  const ui = {document:{getElementById:()=>null}};
+  vm.runInNewContext(code,ui);
+  const [stack]=staged(input('STK-1095',{category:'stacks',compatibility:{cell_count_min:3,cell_count_max:8}}));
+  function warnings(cells,extra={}) {
+    return ui.getBuildWarnings({stacks:stack,batteries:{schema_data:{cell_count:cells}},...extra});
+  }
+  assert.ok(warnings(3).some(w=>w.title==='Low Battery Voltage'));
+  assert.ok(warnings(8).some(w=>w.title==='ESC Overvoltage Risk'));
+  for (const cells of [4,5,6]) assert.equal(warnings(cells).length,0);
+  const escs={schema_data:{compatibility:{cell_count_max:8}}};
+  assert.equal(warnings(8,{escs}).length,0);
+  const nested={schema_data:{compatibility:{cell_count_max:4}},compatibility:{cell_count_max:6}};
+  assert.ok(warnings(6,{stacks:nested}).some(w=>w.title==='ESC Overvoltage Risk'));
+});
