@@ -2529,41 +2529,30 @@ def export_private_model_library(repo_root, data_ref, private_out=None):
 
 
 def sync_private_dossiers():
-    """Pull the OSINT dossiers from the PRIVATE Ai-Project repo into
-    build/private/dossiers/ at build time. The markdown is NEVER committed to
-    this (forge) repo — it only exists in the gated build output, served behind
-    Cloudflare Access (/private/*). Source resolution:
-      1. sibling checkout ../Ai-Project/research (local/dev), else
-      2. shallow clone via GITHUB_PAT (CI).
-    If neither is available, the dossier viewer degrades to its 404 message.
-    """
-    import glob, tempfile
-    print("  Syncing private dossiers from Ai-Project...")
-    research = None
-    sibling = ''  # No machine-dependent sibling discovery
-    tmp_clone = None
-    if os.path.isdir(sibling):
-        research = sibling
-        print("    using sibling ../Ai-Project/research")
-    else:
-        pat = os.environ.get('GITHUB_PAT', '')
-        if not pat:
-            print("    SKIP: no sibling checkout and no GITHUB_PAT — dossiers omitted from build")
-            return False
-        tmp_clone = tempfile.mkdtemp(prefix='aiproj_')
-        ref = os.environ.get('PATTERNS_PINNED_DATA_REF', '')
-        if not re.fullmatch(r'[0-9a-fA-F]{40}', ref): raise ValueError('Private export requires --data-ref')
-        git_env = os.environ.copy()
-        auth = base64.b64encode(('x-access-token:' + pat).encode()).decode()
-        git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0='Authorization: Basic ' + auth)
+    """Export only the explicitly pinned private checkout, even on local builds."""
+    pat = os.environ.get('GITHUB_PAT', '')
+    if not pat:
+        return False
+    ref = os.environ.get('PATTERNS_PINNED_DATA_REF', '')
+    if not re.fullmatch(r'[0-9a-fA-F]{40}', ref):
+        raise ValueError('Private export requires --data-ref')
+    git_env = os.environ.copy()
+    auth = base64.b64encode(('x-access-token:' + pat).encode()).decode()
+    git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/.extraheader',
+                   GIT_CONFIG_VALUE_0='Authorization: Basic ' + auth)
+    with tempfile.TemporaryDirectory(prefix='aiproj_') as tmp_clone:
         subprocess.run(['git','clone','--no-checkout',DATA_REPO,tmp_clone], check=True, capture_output=True, env=git_env, timeout=180)
         subprocess.run(['git','-C',tmp_clone,'checkout','--detach',ref], check=True, capture_output=True, env=git_env, timeout=180)
-        research = os.path.join(tmp_clone, 'research')
+        return export_private_dossiers(tmp_clone, ref)
 
-    data_ref = os.environ.get('PATTERNS_PINNED_DATA_REF', '')
-    if not re.fullmatch(r'[0-9a-fA-F]{40}', data_ref):
-        raise ValueError('Private export requires PATTERNS_PINNED_DATA_REF')
 
+def export_private_dossiers(repo_root, data_ref):
+    """Assemble the gated research and manifest from one pinned input."""
+    import glob
+    from tools.private_program import read_review
+    research = os.path.join(repo_root, 'research')
+    if not re.fullmatch(r'[0-9a-fA-F]{40}', data_ref or ''):
+        raise ValueError('Private export requires an exact upstream commit')
     out_dir = os.path.join(BUILD_DIR, 'private', 'dossiers')
     os.makedirs(out_dir, exist_ok=True)
     SKIP = {'_TEMPLATE.md', 'README.md'}
@@ -2619,7 +2608,6 @@ def sync_private_dossiers():
 
     # Also pull the structured supplier->platform web that drives the gated
     # /private/supply-web/ visual. Same gate, same never-committed rule.
-    repo_root = os.path.dirname(research.rstrip('/'))
     private_out = os.path.join(BUILD_DIR, 'private')
     os.makedirs(private_out, exist_ok=True)
     model_catalog = export_private_model_library(repo_root, data_ref, private_out)
@@ -2651,9 +2639,11 @@ def sync_private_dossiers():
     # into build/private/data/ for the gated Intel Data browser. Each entry:
     #   (source path under the repo, output filename, label, one-line description)
     PRIVATE_DATASETS = [
-        ('data/ddg_program_update.json', 'ddg_program_update.json', 'DDG Program Update',
+        ('data/private_ddg/review.json', 'ddg-review.json', 'DDG Results and Invitations',
+         'Fulfillment, listed quantities, qualifier outcomes, invitations and sourced company disclosures.'),
+        ('data/ddg_program_update.json', 'ddg_program_update.json', 'DDG RFS Archive',
          'Reviewed Phase 3 RFS, deadlines, Phase 2.5 invitees and source discrepancies.'),
-        ('data/ddg3.json', 'ddg3.json', 'DDG Phase 3 Tracker',
+        ('data/ddg3.json', 'ddg3.json', 'DDG Phase 3 RFS Baseline',
          'Official RFS baseline separated from superseded planning and company award evidence.'),
         ('data/gur_teardowns.json', 'gur_teardowns.json', 'GUR Teardowns (raw)',
          'Raw adversary teardown BOMs — the source the public Adversary BOM lens is derived from.'),
@@ -2708,6 +2698,10 @@ def sync_private_dossiers():
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(data_out, outname))
             provenance = artifact(rel, src, '/private/data/' + outname)
+            if outname == 'ddg-review.json':
+                # A mixed record has no meaningful single row count.
+                provenance.pop('records', None)
+                provenance['reviewed_on'] = json.loads(Path(src).read_text())['reviewed_on']
             data_index.append({'file': outname, 'label': label, 'desc': desc,
                                'upstream_ref': data_ref, **provenance})
     with open(os.path.join(data_out, 'index.json'), 'w', encoding='utf-8') as f:
@@ -2780,6 +2774,8 @@ def sync_private_dossiers():
     }
     if os.path.isfile(pbom_src):
         artifacts['platform_boms'] = artifact('data/platform_boms.json', pbom_src, '/private/platform_boms.json')
+    reviewed = read_review(Path(data_out) / 'ddg-review.json', result_rows, {d['slug'] for d in index})
+    baseline = json.loads((Path(data_out) / 'ddg_program_update.json').read_text())
     release = {
         'schema_version': 1,
         'release_status': 'official_results_published',
@@ -2792,13 +2788,14 @@ def sync_private_dossiers():
         'official_finalists': list(dict.fromkeys(r['company'] for r in result_rows)),
         'official_results': result_rows,
         'artifacts': artifacts,
-        'program_update': {'revision': 'phase3-rev3-2026-09-29', 'reviewed_on': '2026-09-29', 'path': '/private/data/ddg_program_update.json'},
+        'program_update': {'revision': baseline['revision'], 'reviewed_on': baseline['reviewed_on'],
+                           'path': '/private/data/ddg_program_update.json'},
+        'private_review': {'revision': reviewed['revision'], 'reviewed_on': reviewed['reviewed_on'],
+                           'path': '/private/data/ddg-review.json'},
     }
     with open(os.path.join(private_out, 'release.json'), 'w', encoding='utf-8') as handle:
         json.dump(release, handle, separators=(',', ':'))
 
-    if tmp_clone:
-        shutil.rmtree(tmp_clone, ignore_errors=True)
     print(f"    Copied {n} dossiers + index.json to build/private/dossiers/")
     return True
 
@@ -3134,6 +3131,10 @@ def main():
                     'inputs':inputs, 'external_inputs':external_inputs, 'artifacts':artifacts}
         (destination/'build-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
         validate_pages_asset_sizes(destination)
+        if args.include_private:
+            from tools.private_boundary import check_private_boundary
+            check_private_boundary(destination, PUBLIC_MODEL_RELEASES)
+            print('Gated file and private review checks passed for public output')
 
 if __name__ == '__main__':
     main()

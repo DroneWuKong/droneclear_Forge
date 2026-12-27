@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fail a deployment when the gated workspace is incomplete or contradictory."""
 
+import gzip
 import json
 import hashlib
 import re
@@ -91,7 +92,22 @@ def main():
 
     update = load(BUILD / "data" / "ddg_program_update.json")
     phase3 = load(BUILD / "data" / "ddg3.json")
-    assert update.get("revision") == "phase3-rev3-2026-09-29", "DDG update is stale"
+    assert update["revision"] == release["program_update"]["revision"]
+    assert update["reviewed_on"] == release["program_update"]["reviewed_on"]
+    review = load(BUILD / "data/ddg-review.json")
+    assert release["private_review"]["revision"] == review["revision"]
+    assert release["private_review"]["reviewed_on"] == review["reviewed_on"]
+    assert review["reviewed_on"] > update["reviewed_on"], "Expected a post-RFS research review"
+    assert (BUILD / "dossiers/ddg-program-update.md").stat().st_size
+    assert not list(p for p in BUILD.parent.rglob("ddg-review.json") if BUILD not in p.parents)
+    assert not list(p for p in BUILD.parent.rglob("ddg-program-update.md") if BUILD not in p.parents)
+    for file in ("sitemap.xml", "sitemap-patterns.xml", "research_index.json", "build-manifest.json"):
+        path = BUILD.parent / file
+        if file == "research_index.json" and not path.exists():
+            public = gzip.decompress(path.with_suffix(".json.gzip").read_bytes()).decode()
+        else:
+            public = path.read_text()
+        assert "ddg-review.json" not in public and "ddg-program-update.md" not in public, file
     assert phase3["program_update"]["revision"] == update["revision"]
     assert phase3["program_status"]["final_rfs_published"] is True
     assert len(set(update["phase_2_5"]["invitees"])) == 17
@@ -101,11 +117,15 @@ def main():
         assert "ddg-program-update.js" in (BUILD / page).read_text(encoding="utf-8"), page
 
     data_index = load(BUILD / "data" / "index.json")
-    assert data_index, "private data index is empty"
+    assert data_index == release["artifacts"]["private_datasets"]
+    assert any(r["file"] == "ddg-review.json" and r["reviewed_on"] == review["reviewed_on"] for r in data_index)
     for row in data_index:
         for field in ("source_path", "path", "bytes", "sha256", "upstream_ref"):
             assert row.get(field), f"{row.get('file')} lacks provenance field {field}"
-        assert re.fullmatch(r"[0-9a-f]{64}", row["sha256"])
+        assert row["upstream_ref"] == release["upstream_ref"]
+        assert row["path"] == "/private/data/" + row["file"]
+        blob = (BUILD / "data" / row["file"]).read_bytes()
+        assert row["bytes"] == len(blob) and row["sha256"] == hashlib.sha256(blob).hexdigest(), row["file"]
 
     dossier_index = load(BUILD / "dossiers" / "index.json")
     titles = [canon(d.get("title")) for d in dossier_index]

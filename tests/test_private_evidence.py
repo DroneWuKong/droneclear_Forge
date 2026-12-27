@@ -1,6 +1,8 @@
 import hashlib
+import gzip
 import importlib.util
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,42 @@ def put(root, path, value):
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(value), encoding='utf-8')
+
+
+def test_private_boundary_includes_renamed_and_compressed_files(tmp_path):
+    from tools.private_boundary import check_private_boundary
+
+    note = 'Synthetic evidence for testing a private review disclosure that must stay gated.'
+    put(tmp_path, 'private/data/ddg-review.json',
+        {'revision': 'synthetic-revision', 'disclosures': [{'note': note}]})
+    put(tmp_path, '_routes.json', {'include': ['/private/*'], 'exclude': ['/static/*']})
+    dossier = tmp_path / 'private/brief.md'
+    dossier.write_text('Synthetic private brief')
+    shared = tmp_path / 'private/shared.txt'
+    shared.write_text('Published labels')
+    approved = [{'files': [{'path': 'shared.txt', 'sha256': hashlib.sha256(shared.read_bytes()).hexdigest()}],
+                 'package': 'preview.zip'}]
+    public = tmp_path / 'models/files'
+    public.mkdir(parents=True)
+    (public / shared.name).write_bytes(shared.read_bytes())
+    with zipfile.ZipFile(public / 'preview.zip', 'w') as archive:
+        archive.write(shared, shared.name)
+    check_private_boundary(tmp_path, approved)
+    for name, data in [('copy.txt', dossier.read_bytes()), ('other.txt', shared.read_bytes()),
+                       ('search.json.gzip', gzip.compress(json.dumps([note]).encode())),
+                       ('data.js', b'var revision = "synthetic-revision";')]:
+        path = tmp_path / name
+        path.write_bytes(data)
+        with pytest.raises(ValueError, match='public output'):
+            check_private_boundary(tmp_path, approved)
+        path.unlink()
+    with zipfile.ZipFile(public / 'preview.zip', 'a') as archive:
+        archive.write(dossier, 'other.txt')
+    with pytest.raises(ValueError, match='public output'):
+        check_private_boundary(tmp_path, approved)
+    put(tmp_path, '_routes.json', {'include': ['/private/*'], 'exclude': ['/private/data/*']})
+    with pytest.raises(ValueError, match='authentication'):
+        check_private_boundary(tmp_path, approved)
 
 
 @pytest.fixture
@@ -145,6 +183,22 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
         'deep_strike': [{'company': f'Company {i}', 'rank': i+1} for i in range(5)],
         'close_quarters_battle': [{'company': f'Company {i}', 'rank': i-3} for i in range(4,9)],
     }})
+    put(root, 'data/ddg_program_update.json', {'revision': 'rfs', 'reviewed_on': '2026-01-01'})
+    stage = {'source_ids': ['notice']}
+    put(root, 'data/private_ddg/review.json', {
+        'schema_version': 1, 'revision': 'fixture', 'reviewed_on': '2026-02-02',
+        'sources': {'notice': {'title': 'Results', 'url': 'https://example.test/results'}},
+        'phase_1': {**stage, 'rows': [{'accepted': 1, 'shipped': 2, 'ordered': 3}]},
+        'phase_2': {**stage, 'rows': [
+            {'mission': mission, 'company': f'Company {offset + rank - 1}', 'rank': rank,
+             'points': None, 'listed_units': 100, 'dossier': 'example'}
+            for mission, offset in [('A', 0), ('B', 4)] for rank in range(1, 6)]},
+        'phase_2_5': {**stage, 'advanced': ['Example'], 'invitees': ['Example'],
+                      'qualifier_only': [], 'did_not_participate': [],
+                      'winners': [{'rank': 1, 'company': 'Example', 'dossier': 'example', 'listed_units': None}]},
+        'phase_3': {**stage, 'invitees': [{'dossier': 'example', 'missions': ['A']}]},
+        'dates': [], 'disclosures': [],
+    })
     out = root / 'output/private'
     monkeypatch.setattr(builder, 'BUILD_DIR', str(out.parent))
     monkeypatch.setattr(builder, 'SRC_DIR', str(ROOT / 'forge-source'))
@@ -195,6 +249,11 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
     assert builder.sync_private_dossiers()
     release = json.loads((out / 'release.json').read_text())
     assert release['artifacts']['relationships']['records'] == 2
+    assert release['program_update']['revision'] == 'rfs'
+    assert release['private_review']['revision'] == 'fixture'
+    assert release['private_review']['reviewed_on'] == '2026-02-02'
+    assert (out / 'data/ddg-review.json').read_bytes() == (root / 'data/private_ddg/review.json').read_bytes()
+    assert not (out.parent / 'static/ddg-review.json').exists()
     assert (out / 'supply_links.json').read_bytes() == (root / 'data/ddg_supply_links.json').read_bytes()
     audit_spec = importlib.util.spec_from_file_location('private_test_audit', ROOT / 'tools/audit_private_release.py')
     audit = importlib.util.module_from_spec(audit_spec)

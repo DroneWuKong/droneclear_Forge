@@ -47,7 +47,7 @@ class DdgResultsTests(unittest.TestCase):
         self.assertIn("fetch('/private/data/ddg3.json'", self.source)
         self.assertIn("DDG3_FALLBACK", self.source)
         self.assertIn('data-phase="g3" onclick="showPhase(', self.source)
-        self.assertIn("['g1','g2','g3','program']", self.source)
+        self.assertIn("['g1','g2','g25','g3','program']", self.source)
         self.assertIn("AWAITING FINAL RFS", self.source)
         self.assertIn("conditional mission-specific fast track", self.source)
         self.assertIn('\"evidence_status\":\"superseded\"', self.source)
