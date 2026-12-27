@@ -156,7 +156,7 @@ const completion=JSON.stringify({executive_summary:'Correction [F1]. Talks [H1].
 const claudeOK=(text=completion)=>Response.json({model:'claude-test',content:[{type:'text',text}]});
 const groqOK=(content=completion)=>Response.json({model:'groq-test',choices:[{finish_reason:'stop',message:{content}}]});
 
-test('Claude remains primary and dates come only from the cited record',async t=>{
+test('Claude handles missing OpenAI configuration and dates come only from the cited record',async t=>{
   const {env,budget}=providerFixture();
   const calls=t.mock.method(globalThis,'fetch',async(url,init)=>{
     assert.match(url,/api.anthropic.com/);
@@ -166,7 +166,7 @@ test('Claude remains primary and dates come only from the cited record',async t=
   const response=await report.fetch(request(),env);
   const result=await response.json();
   assert.equal(result.meta.provider,'Claude');
-  assert.equal(result.meta.fallback_reason,null);
+  assert.equal(result.meta.fallback_reason,'not_configured');
   assert.equal(result.executive_summary,'Correction [F1 · Published 2026-12-26]. Talks [H1 · Published 2026-12-23]. Order [A1 · Obligation 2026-12-11].');
   assert.match(result.recommendations[0],/F2 · Source date unavailable/);
   assert.equal(budget.reservations,1);assert.equal(calls.mock.callCount(),1);
@@ -225,4 +225,58 @@ test('never forward provider errors, uncited claims, or model-authored publicati
   assert.equal(response.status,502);
   assert.doesNotMatch(await response.text(),/private diagnostic|27 Dec/);
   assert.equal(calls.mock.callCount(),2);
+});
+
+test('OpenAI Codex model runs first, with structured output, no tools and no storage',async t=>{
+  const {env,budget}=providerFixture();
+  env.OPENAI_API_KEY='openai-test';
+  const calls=t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    assert.equal(init.headers.Authorization,'Bearer openai-test');
+    const body=JSON.parse(init.body);
+    assert.equal(body.model,'gpt-6.2-sol');
+    assert.equal(body.store,false);
+    assert.equal(body.text.format.strict,true);
+    assert.equal(body.max_output_tokens,2048);
+    assert.ok(!body.tools);
+    assert.doesNotMatch(body.input,/2026-12-27|first_collected_at|changed_at|Edition/);
+    assert.equal(budget.reservations,1);
+    return Response.json({status:'completed',model:body.model,output:[
+      {type:'reasoning'},{type:'message',content:[{type:'output_text',text:completion}]}]});
+  });
+  assert.equal((await report.fetch(request({},'wrong'),env)).status,401);
+  const out=await (await report.fetch(request({model:'override'}),env)).json();
+  assert.equal(out.meta.provider,'OpenAI');
+  assert.equal(out.meta.model,'gpt-6.2-sol');
+  assert.equal(out.meta.fallback_reason,null);
+  assert.match(out.executive_summary,/F1 · Published 2026-12-26/);
+  assert.equal(calls.mock.callCount(),1);
+});
+
+test('every provider reserves budget, in order, and a local denial stops the chain',async t=>{
+  for(const available of [0,1,2,3]){
+    const {env,budget}=providerFixture();
+    env.OPENAI_API_KEY='openai-test';
+    budget.available=available;
+    const seen=[];
+    const calls=t.mock.method(globalThis,'fetch',async(url,init)=>{
+      seen.push(new URL(url).hostname);
+      if(!url.includes('openai.com')) assert.doesNotMatch(JSON.stringify(init),/openai-test/);
+      if(url.includes('groq.com'))return groqOK();
+      return Response.json({error:{message:'unavailable'}},{status:429});
+    });
+    const response=await report.fetch(request(),env);
+    assert.deepEqual(seen,['api.openai.com','api.anthropic.com','api.groq.com'].slice(0,available));
+    assert.equal(response.status,available===3?200:429);
+    if(available===3)assert.equal((await response.json()).meta.provider,'Groq');
+    calls.mock.restore();
+  }
+});
+
+test('OpenAI refusal is final and is not sent to another provider',async t=>{
+  const {env}=providerFixture();
+  env.OPENAI_API_KEY='openai-test';
+  const calls=t.mock.method(globalThis,'fetch',async()=>Response.json({status:'completed',output:[{content:[{type:'refusal'}]}]}));
+  assert.equal((await report.fetch(request(),env)).status,422);
+  assert.equal(calls.mock.callCount(),1);
 });
