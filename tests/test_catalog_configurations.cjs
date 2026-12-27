@@ -1767,3 +1767,19 @@ test('Foxeer PA RGB and Lite receivers keep separate board weights on the same f
   assert.equal(values.weight(other), null);
   assert.deepEqual(other.catalog_conflicts.weight_g, parts[full].weight_g.prior);
 });
+
+test('HappyModel ES900 Max Orange uses complete module weight only for its original layout', () => {
+  const max = 'TX-MAFIA-HAPPYMOD-es900max';
+  const standard = 'TX-MAFIA-HAPPYMOD-es900';
+  const [orange, original] = staged(input(max), input(standard));
+  assert.equal(orange.catalog_hardware.target, 'happymodel.tx_900.es900max');
+  assert.equal(orange.catalog_hardware.kind, 'product');
+  assert.match(orange.catalog_hardware.model, /Max Orange/);
+  assert.match(orange.catalog_review.weight_g.note, /without the antenna/);
+  assert.equal(values.weight(orange), 60);
+  assert.equal(orange.schema_data.weight_g, 60);
+  assert.equal(values.weight(original), 23);
+  const [mismatch] = staged(input(max, {layout_file:parts[standard].hardware.expected.layout_file}));
+  assert.equal(values.weight(mismatch), null);
+  assert.deepEqual(mismatch.catalog_conflicts.weight_g, parts[max].weight_g.prior);
+});
