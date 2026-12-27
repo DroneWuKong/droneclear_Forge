@@ -584,3 +584,18 @@ test('Wingman isolates current changes, standing watch, and explicitly named his
   assert.equal(both.at(-1).section,'Historical background');
   assert.ok(flags('What flags deserve attention today?').every(r=>r.window!=='background' && r.section!=='Standing watch'));
 });
+
+test('Wingman names the counted signals and binds classification instructions only to supplied refs',()=>{
+  const feeds=flagEdition();
+  feeds.pie_brief.headline='6 new and 0 reviewed resolutions among 13 tracked signals.';
+  const query="What's new today? Also check Texas AG and Anzu Robotics.";
+  const {prompt,sources}=WingmanEvidence.pack(WingmanEvidence.select(feeds,query),'');
+  assert.equal(sources[0].title,'6 new signals and 0 reviewed resolutions among 13 tracked signals.');
+  assert.equal(feeds.pie_brief.headline,'6 new and 0 reviewed resolutions among 13 tracked signals.');
+  const historical=sources.find(r=>r.id==='followup-001');
+  assert.ok(prompt.includes('Historical background = ['+historical.ref+']'));
+  const sectionLine=prompt.split('\n').find(s=>s.startsWith('Use these exact classifications'));
+  assert.ok(!sectionLine.includes('Anzu'));
+  assert.ok(!sectionLine.includes('Standing watch'));
+  assert.ok(sectionLine.includes('Material change = [S2]'));
+});
