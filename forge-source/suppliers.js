@@ -117,6 +117,15 @@
       render();
     } catch {if(element.dataset.supplierPart===(partId || ''))element.innerHTML='<h3>EU supplier offers</h3><p>Supplier data is temporarily unavailable. <a href="/suppliers/">Open supplier directory</a></p>';}
   }
+  const pageSize = 100;
+  function pagination(page, pages, position) {
+    if (pages <= 1) return '';
+    const button=(text,target)=>`<button type="button" data-supplier-page="${target}" aria-controls="supplier-offers" ${target===page?'disabled':''}>${text}</button>`;
+    return `<nav class="supplier-pagination" aria-label="Listing pages ${position}">
+      ${button('First',1)}${button('Previous',Math.max(1,page-1))}
+      <span>Page ${page} of ${pages}</span>
+      ${button('Next',Math.min(pages,page+1))}${button('Last',pages)}</nav>`;
+  }
   async function boot() {
     const app=document.getElementById('supplier-directory'); if(!app)return;
     try {
@@ -124,28 +133,56 @@
       const params=new URLSearchParams(location.search);
       let country='', dispatch='', supplier=params.get('supplier') || '', availability='', query='', currency=currencyChoice();
       const select=(id,label,values,value)=>`<label>${label} <select id="${id}"><option value="">All</option>${values.map(v=>`<option value="${escape(v[0])}" ${value===v[0]?'selected':''}>${escape(v[1])}</option>`).join('')}</select></label>`;
-      function render() {
-        const selectedProfiles=profiles.filter(p=>(!country||p.country===country)&&(!supplier||p.id===supplier));
-        const ids=new Set(selectedProfiles.map(p=>p.id));
-        const offers=data.offers.offers.filter(o=>ids.has(o.supplier_id)&&(!dispatch||o.ships_from.includes(dispatch))
-          &&(!availability||fresh(o)&&o.availability.status===availability)
-          &&(!query||`${o.identity.name} ${o.identity.manufacturer||''}`.toLowerCase().includes(query.toLowerCase())));
-        app.innerHTML=`<div class="supplier-controls">${select('supplier-country','Supplier country',[...new Set(profiles.map(p=>p.country))].sort().map(c=>[c,c]),country)}
+      app.innerHTML=`<div class="supplier-controls">${select('supplier-country','Supplier country',[...new Set(profiles.map(p=>p.country))].sort().map(c=>[c,c]),country)}
           ${select('supplier-id','Supplier',profiles.map(p=>[p.id,p.name]),supplier)}
           ${select('supplier-dispatch','Dispatch country',[...new Set(data.offers.offers.flatMap(o=>o.ships_from))].sort().map(c=>[c,c]),dispatch)}
           ${select('supplier-availability','Availability',[['in_stock','Reported in stock'],['out_of_stock','Reported out of stock'],['backorder','Backorder']],availability)}
-          ${currencyControl(data.fx,currency)}<label>Product name <input id="supplier-query" type="search" value="${escape(query)}"></label></div>
-          <p role="status">${offers.length} listings · ${selectedProfiles.length} suppliers · Updated ${escape(data.offers.generated_at)}</p>
-          <div class="supplier-profiles">${selectedProfiles.map(p=>`<article class="supplier-profile"><h2>${escape(p.name)}</h2><p>${escape(p.legal_name || 'Legal identity under review')} · ${escape(p.country)}</p>
-            <p>${escape(profileStatus(p))}</p><p>${escape(profileNote(p))}</p><a href="${escape(safeUrl(p.identity_source))}" rel="noopener noreferrer" target="_blank">Source</a></article>`).join('')}</div>
-          <h2>Supplier listings</h2><div class="supplier-offers">${offers.map(o=>offerCard(o,profiles,currency,data.fx)).join('') || '<p>No listings match these filters.</p>'}</div>
-          <h2>Reported changes</h2><ul>${data.changes.changes.filter(c=>ids.has(c.supplier_id)).slice(0,30).map(c=>`<li>${escape(c.observed_at)} · ${escape(c.name)} · ${escape(c.fields.join(', '))} changed — <a href="${escape(safeUrl(c.source_url))}">supplier source</a></li>`).join('') || '<li>No comparable changes have been recorded yet.</li>'}</ul>`;
-        const bind=(id,set)=>{app.querySelector('#'+id).onchange=e=>{set(e.target.value);render();};};
-        bind('supplier-country',v=>country=v);bind('supplier-id',v=>supplier=v);bind('supplier-dispatch',v=>dispatch=v);
-        bind('supplier-availability',v=>availability=v);bind('supplier-query',v=>query=v);
-        app.querySelector('[data-supplier-currency]').onchange=e=>{currency=e.target.value;try{localStorage.setItem(key,currency);}catch{}render();};
+          ${currencyControl(data.fx,currency)}<label>Product name <input id="supplier-query" type="search"></label></div>
+          <p role="status"></p><div class="supplier-profiles"></div>
+          <h2 id="supplier-listings" tabindex="-1">Supplier listings</h2><div class="supplier-results"></div>
+          <h2>Reported changes</h2><ul class="supplier-changes"></ul>`;
+
+      // Only create cards for the visible slice. Keep controls mounted while
+      // filtering so typing and keyboard navigation retain their focus.
+      let matches=[], supplierCount=0, page=1;
+      function renderPage() {
+        const start=(page-1)*pageSize, visible=matches.slice(start,start+pageSize);
+        const pages=Math.ceil(matches.length/pageSize);
+        const range=pages>1?` · Showing ${start+1}–${start+visible.length}`:'';
+        app.querySelector('[role="status"]').textContent=`${matches.length} listings${range} · ${supplierCount} suppliers · Updated ${data.offers.generated_at}`;
+        const cards=visible.map(o=>offerCard(o,profiles,currency,data.fx)).join('') || '<p>No listings match these filters.</p>';
+        app.querySelector('.supplier-results').innerHTML=pagination(page,pages,'above results')
+          +`<div class="supplier-offers" id="supplier-offers">${cards}</div>`+pagination(page,pages,'below results');
       }
-      render();
+      function filter() {
+        const selectedProfiles=profiles.filter(p=>(!country||p.country===country)&&(!supplier||p.id===supplier));
+        const ids=new Set(selectedProfiles.map(p=>p.id));
+        supplierCount=ids.size;
+        const needle=query.toLowerCase(), now=Date.now();
+        matches=data.offers.offers.filter(o=>ids.has(o.supplier_id)&&(!dispatch||o.ships_from.includes(dispatch))
+          &&(!availability||fresh(o,now)&&o.availability.status===availability)
+          &&(!needle||`${o.identity.name} ${o.identity.manufacturer||''}`.toLowerCase().includes(needle)));
+        app.querySelector('.supplier-profiles').innerHTML=selectedProfiles.map(p=>`<article class="supplier-profile"><h2>${escape(p.name)}</h2><p>${escape(p.legal_name || 'Legal identity under review')} · ${escape(p.country)}</p>
+            <p>${escape(profileStatus(p))}</p><p>${escape(profileNote(p))}</p><a href="${escape(safeUrl(p.identity_source))}" rel="noopener noreferrer" target="_blank">Source</a></article>`).join('');
+        app.querySelector('.supplier-changes').innerHTML=data.changes.changes.filter(c=>ids.has(c.supplier_id)).slice(0,30).map(c=>`<li>${escape(c.observed_at)} · ${escape(c.name)} · ${escape(c.fields.join(', '))} changed — <a href="${escape(safeUrl(c.source_url))}">supplier source</a></li>`).join('') || '<li>No comparable changes have been recorded yet.</li>';
+        page=1;
+        renderPage();
+      }
+      const bind=(id,set)=>{app.querySelector('#'+id).onchange=e=>{set(e.target.value);filter();};};
+      bind('supplier-country',v=>country=v);bind('supplier-id',v=>supplier=v);bind('supplier-dispatch',v=>dispatch=v);
+      bind('supplier-availability',v=>availability=v);
+      app.querySelector('#supplier-query').oninput=e=>{query=e.target.value;filter();};
+      app.querySelector('[data-supplier-currency]').onchange=e=>{currency=e.target.value;try{localStorage.setItem(key,currency);}catch{}renderPage();};
+      app.querySelector('.supplier-results').onclick=e=>{
+        const button=e.target.closest('button[data-supplier-page]');
+        if(!button || button.disabled)return;
+        page=Number(button.dataset.supplierPage);
+        renderPage();
+        const heading=app.querySelector('#supplier-listings');
+        heading.focus({preventScroll:true});
+        heading.scrollIntoView({block:'start'});
+      };
+      filter();
     } catch(error) {app.textContent=error.message;}
   }
   return {fresh,rateAvailable,convert,format,stock,comparable,load,mount,boot,offerCard,escape,safeUrl};

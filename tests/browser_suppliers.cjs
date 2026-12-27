@@ -39,9 +39,13 @@ const {chromium} = require('playwright');
       availability:{status:'in_stock',quantity:10,quantity_kind:'lower_bound_exclusive',lead_time_days:null},ships_from:[],
       observed_at:now.toISOString(),expires_at:new Date(+now+72*3600000).toISOString(),source_url:'https://www.fpv24.com/en/test/component'}];
     datasets.fx={date,rates:{EUR:'1',USD:'1.15'}};
-    const bodies=Object.fromEntries(Object.entries(datasets).map(([name,value])=>[name+'.v1.json',JSON.stringify(value)]));
-    const manifest={schema:'forge.supplier-manifest.v1',files:Object.fromEntries(Object.entries(bodies).map(([name,value])=>[name,crypto.createHash('sha256').update(value).digest('hex')]))};
-    bodies['manifest.v1.json']=JSON.stringify(manifest);
+    function publication(){
+      const bodies=Object.fromEntries(Object.entries(datasets).map(([name,value])=>[name+'.v1.json',JSON.stringify(value)]));
+      const manifest={schema:'forge.supplier-manifest.v1',files:Object.fromEntries(Object.entries(bodies).map(([name,value])=>[name,crypto.createHash('sha256').update(value).digest('hex')]))};
+      bodies['manifest.v1.json']=JSON.stringify(manifest);
+      return bodies;
+    }
+    let bodies=publication();
     await page.route('**/data/suppliers/*.json',route=>route.fulfill({contentType:'application/json',body:bodies[new URL(route.request().url()).pathname.split('/').pop()]}));
     await page.reload();await page.waitForSelector('.supplier-offer');
     await page.locator('[data-supplier-currency]').selectOption('USD');
@@ -50,6 +54,61 @@ const {chromium} = require('playwright');
     assert.equal(await page.locator('.supplier-offer script').count(),0);
     await page.locator('#supplier-availability').selectOption('out_of_stock');
     assert.equal(await page.locator('.supplier-offer').count(),0);
+
+    const fixture=datasets.offers.offers[0];
+    datasets.offers.offers=Array.from({length:15003},(_,i)=>({...fixture,
+      offer_id:'test-'+i,part_id:null,identity:{name:'Component '+i,manufacturer:i===15002?'Unique shop brand':'Brand'},
+      supplier_id:i<15000?fixture.supplier_id:'SUP-CZ-ROTORAMA',
+      availability:{...fixture.availability,status:i===15002?'out_of_stock':'in_stock'},
+      ships_from:i<15000?['DE']:['CZ'],source_url:'https://shop.example/products/'+i}));
+    bodies=publication();
+    await page.reload();
+    await page.waitForSelector('.supplier-offer');
+    const cards=page.locator('.supplier-offer');
+    const count=page.locator('#supplier-directory [role=status]');
+    const nav=page.getByRole('navigation',{name:'Listing pages above results'});
+    const move=name=>nav.getByRole('button',{name,exact:true}).click();
+    assert.equal(await cards.count(),100);
+    assert.equal(await nav.getByRole('button',{name:'Previous'}).isDisabled(),true);
+    assert.match(await count.innerText(),/15003 listings · Showing 1–100/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await move('Next');
+    assert.equal(await cards.first().locator('h3').innerText(),'Component 100');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'supplier-listings');
+    await move('Previous');
+    assert.equal(await cards.last().locator('h3').innerText(),'Component 99');
+    await page.getByRole('navigation',{name:'Listing pages below results'}).getByRole('button',{name:'Last'}).click();
+    assert.match(await nav.innerText(),/Page 151 of 151/);
+    assert.equal(await nav.getByRole('button',{name:'Next'}).isDisabled(),true);
+    assert.equal(await cards.count(),3);
+    assert.equal(await cards.last().locator('a[target="_blank"]').getAttribute('href'),'https://shop.example/products/15002');
+    await page.locator('[data-supplier-currency]').selectOption('original');
+    assert.equal(await cards.count(),3);
+    await move('First');
+    assert.equal(await cards.first().locator('h3').innerText(),'Component 0');
+    await move('Last');
+    await page.locator('#supplier-id').selectOption('SUP-DE-FPV24');
+    assert.match(await count.innerText(),/15000 listings · Showing 1–100/);
+    await move('Last');
+    assert.equal(await cards.count(),100);
+    assert.equal(await cards.last().locator('h3').innerText(),'Component 14999');
+    const query=page.locator('#supplier-query');
+    await query.fill('component 12345');
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'supplier-query');
+    assert.equal(await cards.count(),1);
+    assert.equal(await page.locator('.supplier-pagination').count(),0);
+    await query.fill('unique shop brand');
+    assert.equal(await cards.count(),0);
+    await page.locator('#supplier-id').selectOption('');
+    assert.equal(await cards.count(),1);
+    await query.fill('');
+    await page.locator('#supplier-dispatch').selectOption('CZ');
+    assert.equal(await cards.count(),3);
+    await page.locator('#supplier-availability').selectOption('out_of_stock');
+    assert.equal(await cards.first().locator('h3').innerText(),'Component 15002');
+    await page.locator('[data-supplier-currency]').selectOption('USD');
+    datasets.offers.offers=[fixture];
+    bodies=publication();
     await page.goto(base+'/builder/?category='+encodeURIComponent(category),{waitUntil:'domcontentloaded'});
     await page.locator(`.part-card[data-pid=${JSON.stringify(part.pid)}] .part-details`).click();
     await page.waitForSelector('#builder-supplier-offers .supplier-offer');
