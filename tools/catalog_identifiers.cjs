@@ -18,7 +18,7 @@ const corrections = {
   cell_count_min: [null,1,3,4],
   imu: ['MPU6500','MPU6000','ICM42688P','ICM42688','BMI270'],
   is_aio: [false],
-  esc_firmware: ['Bluejay'],
+  esc_firmware: ['Bluejay','AM32'],
   esc_current_a: [45],
   cell_count_max: [null,1,6,8],
   mounting_pattern_mm: [null],

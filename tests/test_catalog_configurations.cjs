@@ -279,10 +279,17 @@ test('specifications and reviewed mass apply together to the matching revision',
   assert.equal(antenna.weight_g,7);
   assert.equal(prop.hub_type,'standard');
   assert.equal(prop.weight_g,3.5);
-  assert.equal(wing.esc_firmware,'BLHeli_32');
+  assert.equal(wing.esc_firmware,'AM32');
+  assert.equal(wing.mounting_pattern_mm,undefined);
+  assert.equal(wing.mounting_hole_size,undefined);
   assert.match(wing.catalog_review.weight_g.note,/soldered ESC/);
-  assert.equal(wing.weight_g,null);
-  assert.equal(wing.catalog_review.weight_g.status,'identity');
+  assert.equal(wing.weight_g,51);
+  assert.equal(wing.catalog_review.weight_g.status,'supported');
+  assert.deepEqual(wing.catalog_review.weight_g.prior,[8,10]);
+  const drift = staged(input('FC-1015',{sku:'CHANGED'}))[0];
+  assert.equal(drift.weight_g,null);
+  assert.equal(drift.esc_firmware,'BLHeli_32');
+  assert.equal(drift.mounting_pattern_mm,30.5);
   assert.equal(whoop.cell_count_min,1);
   assert.equal(whoop.cell_count_max,1);
   assert.equal(h7.cell_count_max,8);
@@ -1115,4 +1122,27 @@ test('stock examples use only their documented winding and keep the family selec
     prepare(changed);
     assert.deepEqual(model.relations.motors,[original]);
   }
+});
+
+test('one panel and enclosed INS require the reviewed model and physical scope', () => {
+  const [panel, multi, enclosed, alternative] = staged(...[
+    'SENS-0009','SENS-0010','FC-2057','SENS-0025'
+  ].map(pid => input(pid)));
+  assert.equal(values.weight(panel),1250);
+  assert.equal(panel.schema_data.weight_g,1250);
+  assert.deepEqual(panel.catalog_review.weight_g.prior,[1250,18]);
+  assert.equal(values.weight(multi),null);
+  assert.deepEqual(multi.catalog_conflicts.weight_g,[5000,17]);
+  assert.match(multi.catalog_review.weight_g.note,/360° assembly/);
+  assert.equal(values.totals(values.rows([{pid:multi.pid,qty:1}],[multi])).unknownWeights,1);
+  assert.equal(values.weight(enclosed),280);
+  assert.deepEqual(enclosed.catalog_review.weight_g.prior,[8,14]);
+  assert.equal(values.weight(alternative),values.weight(enclosed));
+  assert.ok(enclosed.catalog_references.some(url => url.includes('INS-P-OEM')));
+  assert.match(values.weightNote(enclosed),/housing/);
+  const next = input(panel.pid);
+  next.specs = {...next.specs,fov_deg:360};
+  const changed = staged(next,input(enclosed.pid,{name:'Inertial Labs INS-P-OEM'}),
+    input(enclosed.pid,{pid:'other',manufacturer:'Other'}));
+  for (const part of changed) assert.equal(values.weight(part),null);
 });
