@@ -145,6 +145,22 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
         'deep_strike': [{'company': f'Company {i}', 'rank': i+1} for i in range(5)],
         'close_quarters_battle': [{'company': f'Company {i}', 'rank': i-3} for i in range(4,9)],
     }})
+    put(root, 'data/ddg_program_update.json', {'revision': 'rfs', 'reviewed_on': '2026-01-01'})
+    stage = {'source_ids': ['notice']}
+    put(root, 'data/private_ddg/review.json', {
+        'schema_version': 1, 'revision': 'fixture', 'reviewed_on': '2026-02-02',
+        'sources': {'notice': {'title': 'Results', 'url': 'https://example.test/results'}},
+        'phase_1': {**stage, 'rows': [{'accepted': 1, 'shipped': 2, 'ordered': 3}]},
+        'phase_2': {**stage, 'rows': [
+            {'mission': mission, 'company': f'Company {offset + rank - 1}', 'rank': rank,
+             'points': None, 'listed_units': 100, 'dossier': 'example'}
+            for mission, offset in [('A', 0), ('B', 4)] for rank in range(1, 6)]},
+        'phase_2_5': {**stage, 'advanced': ['Example'], 'invitees': ['Example'],
+                      'qualifier_only': [], 'did_not_participate': [],
+                      'winners': [{'rank': 1, 'company': 'Example', 'dossier': 'example', 'listed_units': None}]},
+        'phase_3': {**stage, 'invitees': [{'dossier': 'example', 'missions': ['A']}]},
+        'dates': [], 'disclosures': [],
+    })
     out = root / 'output/private'
     monkeypatch.setattr(builder, 'BUILD_DIR', str(out.parent))
     monkeypatch.setattr(builder, 'SRC_DIR', str(ROOT / 'forge-source'))
@@ -195,6 +211,11 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
     assert builder.sync_private_dossiers()
     release = json.loads((out / 'release.json').read_text())
     assert release['artifacts']['relationships']['records'] == 2
+    assert release['program_update']['revision'] == 'rfs'
+    assert release['private_review']['revision'] == 'fixture'
+    assert release['private_review']['reviewed_on'] == '2026-02-02'
+    assert (out / 'data/ddg-review.json').read_bytes() == (root / 'data/private_ddg/review.json').read_bytes()
+    assert not (out.parent / 'static/ddg-review.json').exists()
     assert (out / 'supply_links.json').read_bytes() == (root / 'data/ddg_supply_links.json').read_bytes()
     audit_spec = importlib.util.spec_from_file_location('private_test_audit', ROOT / 'tools/audit_private_release.py')
     audit = importlib.util.module_from_spec(audit_spec)

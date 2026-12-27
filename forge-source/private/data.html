@@ -58,7 +58,8 @@ pre .k{color:var(--blue)}pre .s{color:var(--green)}pre .n{color:var(--amber)}
   .sidebar{position:static;max-height:none}
   .reader{padding:14px 12px}
 }
-</style></head><body>
+</style><link rel="stylesheet" href="/static/ddg-review.css">
+</head><body>
 <nav><div class="nav-inner">
   <a class="nav-logo" href="/private/">DRONEWUKONG // INTEL</a>
   <span class="gate-badge">● PRIVATE</span>
@@ -75,7 +76,7 @@ pre .k{color:var(--blue)}pre .s{color:var(--green)}pre .n{color:var(--amber)}
 <div class="wrap">
   <header class="page">
     <h1>Intel Data</h1>
-    <div class="sub">raw private datasets · not on the public API · <span style="color:var(--text-dim)">internal — do not distribute</span></div>
+    <div class="sub">reviewed data and source snapshots · <span style="color:var(--text-dim)">internal — do not distribute</span></div>
   </header>
 
   <div class="layout">
@@ -92,7 +93,7 @@ pre .k{color:var(--blue)}pre .s{color:var(--green)}pre .n{color:var(--amber)}
 const BASE='/private/data/';
 let INDEX=[], CUR=null, RAWMODE=false, CURDATA=null;
 
-function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function fmtBytes(b){if(b>1e6)return (b/1e6).toFixed(1)+' MB';if(b>1e3)return (b/1e3).toFixed(0)+' KB';return b+' B';}
 
 // find the "main" array of objects to table-ify: top-level array, or the
@@ -131,6 +132,7 @@ function render(){
   const main=findMainArray(CURDATA);
   const provenance={
     source_path:CUR&&CUR.source_path,
+    reviewed_on:CUR&&CUR.reviewed_on,
     source_generated:CUR&&CUR.source_generated,
     records:CUR&&CUR.records,
     sha256:CUR&&CUR.sha256,
@@ -189,8 +191,9 @@ function renderNav(){
     INDEX=await res.json();
     if(!INDEX.length){document.getElementById('nav-list').innerHTML='<div id="status">no datasets available (build needs GITHUB_PAT to pull them).</div>';return;}
     renderNav();
-    const f=location.hash.replace('#','')||INDEX[0].file;
-    loadDS(f);
+    const loadHash=()=>loadDS(INDEX.find(d=>d.file===location.hash.slice(1))?.file||INDEX[0].file);
+    loadHash();
+    window.addEventListener('hashchange',loadHash);
     document.getElementById('menuToggle').addEventListener('click',()=>document.querySelector('.layout').classList.toggle('menu-open'));
   }catch(e){
     document.getElementById('nav-list').innerHTML='<div id="status">data index unavailable ('+e.message+').<br>If you were signed out, reload and enter the access password. Otherwise the build needs GITHUB_PAT to pull datasets.</div>';
