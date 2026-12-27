@@ -145,7 +145,18 @@ try {
   console.log('PASS Patterns coverage, filtered totals, pagination, empty results and research history');
   for(const [url,expected] of [[forge+'/',0],[forge+'/compare/',1],[patterns+'/priorities/',0],
       [patterns+'/miner-health/',0],[patterns+'/forecast-accountability/',0]]) {
-    await go(url);await page.waitForLoadState('load');checkDownloads(expected);
+    // A page can finish loading before Playwright receives its fetch event.
+    // Wait for the expected catalog response, then check the exact request count.
+    if (expected) {
+      await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname==='/static/forge_database.json' && r.ok()),
+        go(url)
+      ]);
+    } else {
+      await go(url);
+    }
+    await page.waitForLoadState('load');
+    checkDownloads(expected);
   }
   await go(forge+'/browse/');
   await page.fill('#global-search-input','CAM-1001');

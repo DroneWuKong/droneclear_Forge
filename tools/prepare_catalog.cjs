@@ -74,6 +74,9 @@ const stalePhrases = new Map([
   ['MESH-5004', ' 4oz/110g core PCB.'],
   ['SENS-0012', ' at approximately 50g'],
   ['SENS-0013', ' at only 12g and 0.3W'],
+  // Retail summaries reused across colors or propeller sizes.
+  ['PRP-1395', 'A set of 4x Blue Gemfan 4x4.5 - Bullnose 3 Blade Propeller - Nylon Glass Fiber'],
+  ['PRP-1396', 'A set of 4x Frey Blue Gemfan 4x4.5 - Bullnose Propeller - Nylon Glass Fiber'],
   ['PRP-1034', ', weighing only 2.3g each'],
   ['PRP-1227', ', and only weighs 1.7g each (3g with the included M5 adapters)'],
   ['FC-1296', ' 7.3g'],

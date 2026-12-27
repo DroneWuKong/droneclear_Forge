@@ -733,3 +733,40 @@ test('propulsion masses use the same assembly and units throughout the catalog',
   assert.equal(rotor.weight_kg,null);
   assert.match(staged(input('PROP-0009'))[0].catalog_review.weight_g.note,/including the propeller/);
 });
+
+test('propeller totals use one rotor at a time across retail pack sizes and materials', () => {
+  const byId = new Map(staged(...['PRP-1305','PRP-1353','PRP-1381','PRP-1417','PRP-1350',
+    'PRP-1460','PRP-1319','PRP-1320','PRP-1458'].map(pid=>input(pid))).map(o=>[o.pid,o]));
+  function mass(pid,qty) {
+    return values.totals(values.rows([{pid,qty}],[byId.get(pid)])).weight;
+  }
+  assert.equal(values.weight(byId.get('PRP-1305')),null);
+  assert.equal(mass('PRP-1353',4),16);
+  assert.equal(mass('PRP-1381',4),11.28);
+  assert.deepEqual(['PRP-1417','PRP-1350','PRP-1460'].map(pid=>mass(pid,1)),[3.4,5.3,3.2]);
+  assert.deepEqual(['PRP-1319','PRP-1320'].map(pid=>mass(pid,1)),[6.1,6.1]);
+  assert.equal(values.weight(byId.get('PRP-1458')),null);
+  for (const other of [{pitch_in:4},{blade_count:3},{mounting_hole_mm:4},{sku:'2599'}])
+    assert.equal(values.weight(staged(input('PRP-1350',other))[0]),null);
+});
+
+test('Gemfan bullnose parts match the bore, blade count and material before correcting the mount', () => {
+  const lookup = (pid,extra={}) => staged(input(pid,{tags:['4in','t-mount'],compatibility:{hub_type:'T-mount'},...extra}))[0];
+  const ids=['PRP-1298','PRP-1301','PRP-1302','PRP-1395'];
+  const blades=ids.map(pid=>lookup(pid));
+  assert.deepEqual(blades.map(values.weight),[3.9,3.9,3.8,4.4]);
+  for (const part of blades) {
+    assert.equal(part.hub_type,'standard');
+    assert.equal(part.compatibility.hub_type,'standard');
+    assert.deepEqual(part.tags,['4in']);
+    assert.match(part.catalog_review.weight_g.note,/5 mm/);
+  }
+  const changed=lookup('PRP-1301',{compatibility:{hub_type:'press-fit'}});
+  assert.equal(changed.hub_type,'T-mount');
+  assert.deepEqual(changed.tags,['4in','t-mount']);
+  assert.equal(values.weight(changed),null);
+  for (const pid of ['PRP-1395','PRP-1396']) {
+    const [item]=staged(input(pid,{description:'New dimensions for an updated mold.'}));
+    assert.equal(item.description,'New dimensions for an updated mold.');
+  }
+});
