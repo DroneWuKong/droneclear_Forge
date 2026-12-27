@@ -1724,3 +1724,23 @@ test('DAKEFPV Nano and Nano-Pro have distinct physical evidence despite matching
     assert.deepEqual(stale.catalog_conflicts.weight_g, parts[board.pid].weight_g.prior);
   }
 });
+
+test('Namimno Flash diversity net mass is specific to the ESP8285 PA receiver', () => {
+  const pid = 'RX-MAFIA-NAMIMNOR-flash-pa';
+  const single = 'RX-MAFIA-NAMIMNOR-flash';
+  const [diversity, basic, stm] = staged(
+    input(pid), input(single), input('RX-MAFIA-NAMIMNOR-flash_stm')
+  );
+  const [mismatched] = staged(
+    input(pid, {layout_file:parts[single].hardware.expected.layout_file})
+  );
+  assert.equal(diversity.catalog_hardware.target, 'namimnorc.rx_2400.flash-pa');
+  assert.match(diversity.catalog_hardware.model, /N24R-ND/);
+  assert.equal(values.weight(diversity), 0.55);
+  assert.equal(diversity.schema_data.weight_g, 0.55);
+  assert.deepEqual(diversity.catalog_review.weight_g.prior, parts[pid].weight_g.prior);
+  for (const receiver of [basic, stm, mismatched]) {
+    assert.equal(values.weight(receiver), null);
+    assert.deepEqual(receiver.catalog_conflicts.weight_g, parts[receiver.pid].weight_g.prior);
+  }
+});
