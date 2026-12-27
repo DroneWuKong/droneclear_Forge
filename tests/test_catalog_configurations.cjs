@@ -1783,3 +1783,20 @@ test('HappyModel ES900 Max Orange uses complete module weight only for its origi
   assert.equal(values.weight(mismatch), null);
   assert.deepEqual(mismatch.catalog_conflicts.weight_g, parts[max].weight_g.prior);
 });
+
+test('Menace RHCP pack counts one of each antenna and excludes the loose adapters', () => {
+  const id = 'ANT-1125';
+  const [pack] = staged(input(id));
+  assert.equal(pack.catalog_identifiers.sku, '7689');
+  assert.equal(pack.hardware_revision, '5.8 GHz RHCP pack 03044-A1');
+  assert.equal(values.weight(pack), 29.8);
+  assert.equal(pack.schema_data.weight_g, 29.8);
+  assert.deepEqual(pack.catalog_review.weight_g.prior, [8, 5]);
+  assert.match(pack.catalog_review.weight_g.note, /85 mm Raptor 9\.4 g and 62 mm Stubby Raptor 9\.4 g/);
+  assert.match(pack.catalog_review.weight_g.note, /Excludes the loose SMA extension/);
+  for (const change of [{sku:'OTHER'}, {manufacturer:'Other'}]) {
+    const [mismatched] = staged(input(id,change));
+    assert.equal(values.weight(mismatched), null);
+    assert.deepEqual(mismatched.catalog_conflicts.weight_g, [8, 5]);
+  }
+});
