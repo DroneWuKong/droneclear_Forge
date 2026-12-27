@@ -29,6 +29,7 @@ async function checkAccessDrafts(page, db, origin) {
   for(const resource of ['PRODUCTS','BOMS','OFFERS']){
     await page.selectOption('#resource',resource);
     const [record]=JSON.parse(await page.inputValue('#records'));
+    if(resource==='PRODUCTS')Object.assign(record,{productKind:'COMPONENT',completionState:'COMPLETE',description:record.name});
     const response=await handleEcosystemRequest(new Request(owned+'/'+resource.toLowerCase(),{
       method:'POST',body:JSON.stringify(record),
     }),env,identity);
@@ -44,7 +45,37 @@ async function checkAccessDrafts(page, db, origin) {
     await page.locator('#preflight').click();
     await page.locator('#status:text-is("PREFLIGHT PASSED")').waitFor();
   }
-  console.log('Access portal product, BOM and offer templates and draft round trips passed.');
+  const product=page.locator('#records-list .card').filter({has:page.getByText('PRODUCTS',{exact:true})});
+  const action=name=>product.getByRole('button',{name,exact:true}).click();
+  await action('Submit for review');
+  await action('Publish');
+  await action('Create revision');
+  const dialog=page.getByRole('dialog');
+  await dialog.getByLabel('New revision identifier').fill('r2');
+  await dialog.getByRole('button',{name:'Prepare revision'}).click();
+  await page.locator('#status:text-is("NEW REVISION READY")').waitFor();
+  const [next]=JSON.parse(await page.inputValue('#records'));
+  assert.equal(next.supersedesRevision,'r1');
+  assert.equal(next.revision,'r2');
+  let requests=0;
+  page.on('request',req=>{if(req.url().endsWith('/withdraw'))requests++});
+  await action('Withdraw');
+  const reason=dialog.getByLabel('Reason for withdrawal');
+  const confirm=dialog.getByRole('button',{name:'Confirm withdrawal'});
+  assert.ok(await confirm.isDisabled());
+  await reason.fill('   ');
+  assert.ok(await confirm.isDisabled());
+  await dialog.getByRole('button',{name:'Cancel'}).click();
+  await action('Withdraw');
+  assert.equal(await reason.inputValue(),'');
+  assert.equal(requests,0);
+  await reason.fill('  Retired  ');
+  await confirm.click();
+  await product.locator('.state:text-is("WITHDRAWN")').waitFor();
+  assert.equal(requests,1);
+  const row=await db.prepare('SELECT withdrawal_reason FROM ecosystem_product_revisions WHERE organization_id=? AND product_id=?').bind(workspace,next.productId).first();
+  assert.equal(row.withdrawal_reason,'Retired');
+  console.log('Access portal draft round trips, review, publication, revision and withdrawal passed.');
 }
 
 (async () => {

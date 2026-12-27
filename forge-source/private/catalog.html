@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="/static/workspace.css">
   <style>
     :root{color-scheme:dark;--bg:#0c0c0a;--panel:#151512;--panel2:#1c1c17;--ink:#f5f0e8;--muted:#b8b0a0;--line:#34342c;--accent:#f4c56a;--accent-tint:#241e12;--red:#ff927d}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 system-ui,sans-serif}.portal-page{max-width:1120px;margin:auto;padding:32px 24px 64px}header{display:flex;justify-content:space-between;gap:2rem;padding-bottom:24px;border-bottom:1px solid var(--line)}header p{max-width:70ch;color:var(--muted)}h1{max-width:780px;margin:8px 0 12px;font-size:clamp(2.25rem,5vw,3.25rem);line-height:1.08;letter-spacing:-.04em}h2{margin:4px 0 16px;font-size:22px}.kicker,label,.eyebrow,.boundary{font:700 11px/1.5 ui-monospace,monospace;letter-spacing:.11em;text-transform:uppercase;color:var(--muted)}.kicker{color:var(--accent)}.badge,.state{height:fit-content;padding:7px 10px;border:1px solid var(--line);border-radius:999px;color:var(--accent);font:700 11px/1.4 ui-monospace,monospace}.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:24px 0}.tabs button{background:transparent;color:var(--muted);border-color:var(--line)}.tabs button[aria-selected=true]{color:#15130f;background:var(--accent);border-color:var(--accent)}section{margin-top:16px;padding:24px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.panel[hidden]{display:none}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.grid.two{grid-template-columns:repeat(2,1fr)}.field{display:grid;gap:7px}input,select,textarea,button{min-height:44px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit}input,select,textarea{width:100%;padding:12px}textarea{min-height:18rem;resize:vertical;font:12px/1.55 ui-monospace,monospace}button{padding:10px 16px;background:var(--accent);border-color:var(--accent);color:#15130f;font-weight:700;cursor:pointer}button.secondary{background:transparent;color:var(--accent);border-color:#4b493e}button.danger{background:transparent;color:var(--red);border-color:#714137}button:disabled{opacity:.5;cursor:not-allowed}:is(a,button,input,select,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:9px;align-items:end}.notice{padding:16px;border-left:3px solid var(--accent);border-radius:0 8px 8px 0;background:var(--accent-tint);color:#ead8ad}.error{border-color:#764336;color:#ffc0b3}.good{border-color:#6c633f;color:#f1dda9}.boundary{display:block;margin-top:13px;color:var(--accent)}pre{max-height:24rem;overflow:auto;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:#d8d1c4;white-space:pre-wrap}.cards{display:grid;gap:12px}.card{padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}.card-head{display:flex;justify-content:space-between;gap:16px}.card h3{margin:3px 0}.meta{color:var(--muted);font-size:14px}.meter{height:9px;margin:12px 0;border-radius:99px;background:var(--bg);overflow:hidden}.meter span{display:block;height:100%;background:var(--accent)}.empty{padding:32px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px}.split{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(280px,.8fr);gap:16px}.status{color:var(--accent)}code,a{color:var(--accent)}@media(max-width:850px){.portal-page{padding:24px 16px 48px}header{display:block}.badge{display:inline-block;margin-top:16px}.grid,.grid.two,.split{grid-template-columns:1fr}.card-head{display:block}}
+    #record-dialog{width:min(30rem,calc(100% - 32px));padding:24px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+    #record-dialog::backdrop{background:rgb(0 0 0 / .72)}
+    #record-dialog .actions{margin-top:20px;justify-content:flex-end}
   </style>
 </head>
 <body>
@@ -71,6 +74,19 @@
   </div>
 
   <section><span class="kicker">Action receipt</span><h2 class="status" id="status" role="status">Waiting for Access identity.</h2><pre id="result">No request sent.</pre></section>
+  <dialog id="record-dialog" aria-labelledby="record-title" aria-describedby="record-target">
+    <form method="dialog" id="record-form">
+      <h2 id="record-title"></h2>
+      <p class="meta" id="record-target"></p>
+      <div class="field"><label id="record-label" for="record-value"></label>
+        <input id="record-value" required autofocus autocomplete="off">
+      </div>
+      <div class="actions">
+        <button type="button" id="record-cancel" class="secondary">Cancel</button>
+        <button type="submit" id="record-confirm"></button>
+      </div>
+    </form>
+  </dialog>
 </main>
 <script>
   const $=id=>document.getElementById(id);const api='/private/api/ecosystem/v1';
@@ -86,8 +102,66 @@
   function parseRecords(){const records=JSON.parse($('records').value);if(!Array.isArray(records))throw new Error('Records must be a JSON array');return records}
   function updateSummary(){try{const records=parseRecords(),bytes=new TextEncoder().encode($('records').value).byteLength;$('record-summary').textContent=`${records.length.toLocaleString()} records · ${(bytes/1024).toFixed(1)} KiB · 2 MB request limit · 10,000 record ceiling`;$('record-summary').style.color=bytes>2_000_000||records.length>10000?'var(--red)':''}catch(error){$('record-summary').textContent=error.message;$('record-summary').style.color='var(--red)'}}
   function editable(record){const copy=structuredClone(record);['schemaVersion','manufacturerId','qualifiedProductId','productDigest','bomDigest','offerDigest','publicationState','publishedAtMs','isCurrent','withdrawnAtMs','withdrawalReason','isComplete','customerVisible'].forEach(key=>delete copy[key]);return copy}
-  function editRecord(resource,record,newRevision=false){const copy=editable(record);if(newRevision){const revision=prompt('New revision identifier',`${copy.revision||'r1'}-next`);if(!revision)return;copy.supersedesRevision=copy.revision;copy.revision=revision} $('resource').value=resource;$('records').value=JSON.stringify([copy],null,2);updateSummary();window.scrollTo({top:$('records').getBoundingClientRect().top+scrollY-100,behavior:'smooth'});show(newRevision?'NEW REVISION READY':'DRAFT LOADED',copy)}
-  function transition(resource,record,action){return async()=>{const plural=resource.toLowerCase(),id=resource==='PRODUCTS'?record.productId:resource==='BOMS'?record.bomId:record.offerId;let path=resource==='OFFERS'?`/organizations/${encodeURIComponent(org())}/offers/${encodeURIComponent(id)}/${action}`:`/organizations/${encodeURIComponent(org())}/${plural}/${encodeURIComponent(id)}/${encodeURIComponent(record.revision)}/${action}`;const payload=action==='withdraw'?{reason:prompt('Why is this record being withdrawn?')||''}:null;try{const value=await call(path,{method:'POST',...(payload?{body:JSON.stringify(payload)}:{})});show(action.toUpperCase(),value);await loadCatalog()}catch(error){show('ACTION REJECTED',error.value||{error:error.message},'error')}}}
+  function recordInput(record,withdraw){
+    const dialog=$('record-dialog'),input=$('record-value'),submit=$('record-confirm');
+    const id=record.offerId||record.bomId||record.productId;
+    $('record-title').textContent=withdraw?'Withdraw listing':'Create revision';
+    $('record-target').textContent=[id,record.revision].filter(Boolean).join(' · ');
+    $('record-label').textContent=withdraw?'Reason for withdrawal':'New revision identifier';
+    input.maxLength=withdraw?512:128;
+    input.value=withdraw?'':(record.revision||'r1').slice(0,123)+'-next';
+    submit.textContent=withdraw?'Confirm withdrawal':'Prepare revision';
+    submit.className=withdraw?'danger':'';
+    const validate=()=>{submit.disabled=!input.value.trim()||(!withdraw&&input.value.trim()===record.revision)};
+    input.oninput=validate;
+    validate();
+    return new Promise(resolve=>{
+      let value=null;
+      $('record-cancel').onclick=()=>dialog.close();
+      $('record-form').onsubmit=event=>{
+        event.preventDefault();
+        validate();
+        if(submit.disabled)return;
+        value=input.value.trim();
+        dialog.close();
+      };
+      dialog.onclose=()=>{input.value='';resolve(value)};
+      dialog.showModal();
+      input.select();
+    });
+  }
+  async function editRecord(resource,record,newRevision=false){
+    const copy=editable(record);
+    if(newRevision){
+      const revision=await recordInput(record,false);
+      if(!revision)return;
+      copy.supersedesRevision=copy.revision;
+      copy.revision=revision;
+    }
+    $('resource').value=resource;
+    $('records').value=JSON.stringify([copy],null,2);
+    updateSummary();
+    window.scrollTo({top:$('records').getBoundingClientRect().top+scrollY-100,behavior:'smooth'});
+    show(newRevision?'NEW REVISION READY':'DRAFT LOADED',copy);
+  }
+  function transition(resource,record,action){
+    return async()=>{
+      const plural=resource.toLowerCase(),id=resource==='PRODUCTS'?record.productId:resource==='BOMS'?record.bomId:record.offerId;
+      const base=`/organizations/${encodeURIComponent(org())}/${plural}/${encodeURIComponent(id)}`;
+      const path=resource==='OFFERS'?`${base}/${action}`:`${base}/${encodeURIComponent(record.revision)}/${action}`;
+      const options={method:'POST'};
+      if(action==='withdraw'){
+        const reason=await recordInput(record,true);
+        if(!reason)return;
+        options.body=JSON.stringify({reason});
+      }
+      try{
+        const value=await call(path,options);
+        show(action.toUpperCase(),value);
+        await loadCatalog();
+      }catch(error){show('ACTION REJECTED',error.value||{error:error.message},'error')}
+    };
+  }
   function recordCard(resource,record){const id=resource==='PRODUCTS'?record.productId:resource==='BOMS'?record.bomId:record.offerId;const card=node('article','card');const head=node('div','card-head');const title=node('div');title.append(node('span','eyebrow',resource),node('h3','',`${id}${record.revision?` · ${record.revision}`:''}`),node('div','meta',`${record.publicationState||'UNKNOWN'}${record.isCurrent?' · CURRENT':''} · updated record digest retained`));head.append(title,node('span','state',record.publicationState||'UNKNOWN'));card.append(head);const actions=node('div','actions');if(record.publicationState==='DRAFT'){actions.append(button('Edit draft',()=>editRecord(resource,record)),button('Submit for review',transition(resource,record,'review')))}if(record.publicationState==='REVIEWED')actions.append(button('Request changes',transition(resource,record,'request-changes')),button('Publish',transition(resource,record,'publish')));if(record.publicationState==='PUBLISHED'){if(resource!=='OFFERS')actions.append(button('Create revision',()=>editRecord(resource,record,true)));actions.append(button('Withdraw',transition(resource,record,'withdraw'),'danger'))}card.append(actions);return card}
   async function loadCatalog(){if(!state.org)return;const target=$('records-list');target.replaceChildren(node('div','empty','Loading catalog…'));try{for(const resource of ['PRODUCTS','BOMS','OFFERS']){const key=resource.toLowerCase(),value=await call(`/organizations/${encodeURIComponent(state.org)}/${key}`);state.records[resource]=value[key]||[]}target.replaceChildren();for(const resource of ['PRODUCTS','BOMS','OFFERS'])state.records[resource].forEach(record=>target.append(recordCard(resource,record)));if(!target.children.length)target.append(node('div','empty','No catalog records yet. Upload a validated JSON or CSV file to create drafts.'))}catch(error){target.replaceChildren(node('div','empty error',error.message))}}
   function importCard(item){const card=node('article','card');const head=node('div','card-head'),title=node('div');title.append(node('span','eyebrow',item.resource),node('h3','',item.importId),node('div','meta',`${item.status} · ${item.acceptedCount}/${item.recordCount} accepted · ${item.rejectedCount} rejected · attempt ${item.attemptCount||0}`));head.append(title,node('span','state',item.status));card.append(head);const pct=item.recordCount?Math.round(((item.acceptedCount+item.rejectedCount)/item.recordCount)*100):(item.status==='QUEUED'?5:0),meter=node('div','meter'),bar=node('span');bar.style.width=`${Math.max(pct,item.status==='PROCESSING'?20:0)}%`;meter.append(bar);card.append(meter);if(item.lastError)card.append(node('div','notice error',item.lastError));card.append(button('View receipt',async()=>{try{const value=await call(`/organizations/${encodeURIComponent(org())}/catalog-imports/${encodeURIComponent(item.importId)}`);show('IMPORT RECEIPT',value)}catch(error){show('READ FAILED',error.value||{error:error.message},'error')}}));return card}

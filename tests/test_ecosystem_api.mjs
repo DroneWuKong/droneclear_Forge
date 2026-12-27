@@ -157,7 +157,7 @@ test('an Access member cannot read or mutate another organization by changing th
   assert.equal(targetOperations, 0);
 });
 
-test('an organization-bound service credential cannot cross tenant boundaries', async () => {
+test('service credentials cannot cross tenants or make human review decisions', async () => {
   const credentialId = '11111111-1111-4111-8111-111111111111';
   const token = `forge_oem_${credentialId}.service-secret`;
   let targetOperations = 0;
@@ -189,6 +189,15 @@ test('an organization-bound service credential cannot cross tenant boundaries', 
   }), { ECOSYSTEM_DB: db });
   assert.equal(result.status, 404);
   assert.deepEqual(await result.json(), { error: 'organization workspace not found' });
+  for (const resource of ['products/motor-1/r1', 'boms/airframe-bom-1/r1', 'offers/offer-1']) {
+    for (const action of ['review', 'request-changes', 'publish', 'withdraw']) {
+      const decision = await handleEcosystemRequest(new Request(
+        `https://uas-forge.com/api/ecosystem/v1/organizations/tenant-a/${resource}/${action}`,
+        { method: 'POST', headers: { Authorization: `Bearer ${token}` } },
+      ), { ECOSYSTEM_DB: db });
+      assert.equal(decision.status, 403, `${resource}/${action}`);
+    }
+  }
   assert.equal(targetOperations, 0);
 });
 
