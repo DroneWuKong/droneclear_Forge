@@ -328,7 +328,7 @@ a:hover{text-decoration:underline}
 <script type="module" src="/static/patterns-daily-ui.mjs?v=1"></script>
 <div class="content">
   <section id="daily-workspace" aria-label="Daily changes and evidence">Loading daily changes…</section>
-  <details><summary>Read the generated briefing and background</summary>
+  <details open><summary>Read the generated briefing and background</summary>
   <div id="brief-content">
     <div class="loading">Loading intelligence brief...</div>
   </div></details>
@@ -383,20 +383,31 @@ function renderBrief(b) {
     html += '<a href="/patterns/#flag='+encodeURIComponent(id)+'">Headline evidence · '+esc(id)+'</a> ';
   }
 
-  // ── Lead story ──
-  html += `<div class="section-label">🔴 Lead Story</div>`;
-  html += `<div class="brief-card lead">
-    <div class="card-header">
-      <span class="sev sev-critical"></span>
-      <span class="card-title">${esc(lead.title||'')}</span>
-    </div>
-    <div class="card-body">${esc(lead.body||'')}</div>
-    <div class="action-box">
-      <div class="action-label">→ Action</div>
-      <div class="action-text">${esc(lead.action||'')}</div>
-    </div>
-    ${renderSources(lead.sources)}
-  </div>`;
+  const evidence = b.collector_evidence;
+  if (lead.title) {
+    html += `<div class="section-label">Lead story</div>
+    <div class="brief-card lead"><div class="card-header"><span class="card-title">${esc(lead.title)}</span></div>
+    <div class="card-body">${esc(lead.body)}</div>
+    ${lead.action ? `<div class="action-box"><div class="action-text">${esc(lead.action)}</div></div>` : ''}
+    ${renderSources(lead.sources)}</div>`;
+  }
+  const feed = Array.isArray(b.intel_feed) ? b.intel_feed : [];
+  for (const [label, items] of [['Dated coverage', feed], ['Recent federal obligations', evidence?.obligations || []]]) {
+    if (!items.length) continue;
+    html += `<div class="section-label">${label}</div><div class="brief-card">`;
+    for (const row of items) {
+      const href = safeHref(row.url);
+      const title = esc(row.title || row.program);
+      html += `<p class="card-body" data-observation="${esc(row.observation_id)}">${esc(row.pub_date || row.date)} ·
+        ${href ? `<a href="${href}" rel="noopener noreferrer">${title}</a>` : title}
+        ${row.flag_id ? ` · <a href="/patterns/#flag=${encodeURIComponent(row.flag_id)}">View flag</a>` : ''}</p>`;
+    }
+    html += '</div>';
+  }
+  if (evidence?.collected_at) {
+    html += `<div class="brief-card"><div class="card-body">${esc(evidence.priced_count)} priced observations across ${esc(evidence.vendor_count)} vendor catalogs ·
+      ${esc(evidence.reference_count)} reference records · Collected through ${esc(evidence.collected_at.slice(0,16))} UTC</div></div>`;
+  }
 
   // ── Gray zone ──
   html += `<div class="section-label">⚠ Gray Zone Entities</div>`;
@@ -509,7 +520,7 @@ function fmtUpdated(iso) {
 fetch('/api/data?type=flags').then(r=>r.json()).then(envelope=>{
   const flags = Array.isArray(envelope) ? envelope : envelope.data;
   if (!Array.isArray(flags)) return;
-  var ts = flags.map(f=>f.timestamp||'').filter(Boolean).sort().pop();
+  var ts = flags.map(f=>f.last_verified_at||'').filter(Boolean).sort().pop();
   if(ts) fmtUpdated(ts);
 }).catch(()=>{});
 </script>

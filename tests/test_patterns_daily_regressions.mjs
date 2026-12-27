@@ -84,7 +84,7 @@ test('an export closure keeps its displayed record and same-load identity after 
   const oldPacket=JSON.parse(await page.blobs[0].text()),newPacket=JSON.parse(await page.blobs[1].text());
   assert.equal(oldPacket.record.id,'a');assert.equal(oldPacket.record.sources[0].url,'https://example.test/a');assert.equal(oldPacket.query,'Battery');assert.equal(oldPacket.publication.input_revision,'a'.repeat(64));
   assert.equal(newPacket.record.id,'b');assert.equal(newPacket.query,'Motor');assert.equal(newPacket.publication.input_revision,'b'.repeat(64));
-  assert.equal(oldPacket.projected_at,new Date(now).toISOString());assert.equal(oldPacket.projection_method,'daily-navigation-v1');
+  assert.equal(oldPacket.projected_at,new Date(now).toISOString());assert.equal(oldPacket.projection_method,'daily-navigation-v2');
   assert.equal(page.requests.length,2,'export must not fetch a newer snapshot or catalog');
 });
 

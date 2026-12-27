@@ -62,3 +62,13 @@ test('missing and invalid dates cannot make procurement look current',()=>{
     assert.equal(p.items[0].lens,'Procurement context');
   }
 });
+
+test('rechecking a historical lawsuit does not move it ahead of current evidence', () => {
+  const old = flag('legal', {title:'Texas drone lawsuit', change_kind:'new', change_schema_version:1,
+    severity:'critical', source_published_at:'2026-02-19', first_seen:'2026-04-04', last_seen:'2026-09-11'});
+  const news = flag('news', {title:'Drone trial', flag_type:'publisher_report', source_published_at:'2026-09-09'});
+  const projection = projectDaily([old, news], new URLSearchParams(), now);
+  assert.equal(projection.items[0].id, 'news');
+  assert.equal(projection.items[0].lens, 'Publisher headline');
+  assert.equal(projectDaily([old, news], new URLSearchParams('q=Texas'), now).items[0].lens, 'Historical context');
+});

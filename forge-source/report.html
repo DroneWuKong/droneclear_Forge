@@ -334,10 +334,10 @@
       <div style="font:700 18px var(--sans);color:var(--white)">PIE Intelligence Reports</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;" id="db-stats">
-      <div class="stat-chip"><span id="sc-flags">251</span> flags</div>
-      <div class="stat-chip"><span id="sc-preds">10</span> predictions</div>
-      <div class="stat-chip"><span id="sc-entities">4</span> gray zone entities</div>
-      <div class="stat-chip cyan">AI synthesized · Claude Sonnet</div>
+      <div class="stat-chip"><span id="sc-flags">—</span> tracked flags</div>
+      <div class="stat-chip"><span id="sc-critical">—</span> critical</div>
+      <div class="stat-chip"><span id="sc-warning">—</span> warnings</div>
+      <div class="stat-chip"><span id="sc-high">—</span> high</div>
     </div>
   </div>
 
@@ -373,11 +373,11 @@
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div class="type-card active" onclick="setType('full',this)">
             <div class="type-name">Full Intelligence Report</div>
-            <div class="type-desc">Gray zone + supply chain + predictions + NDAA</div>
+            <div class="type-desc">Current signals, source evidence and recommendations</div>
           </div>
           <div class="type-card" onclick="setType('grayzone',this)">
             <div class="type-name">Gray Zone Focus</div>
-            <div class="type-desc">Adversary connections, entity scores, sourced evidence</div>
+            <div class="type-desc">Entity mentions and supporting evidence</div>
           </div>
           <div class="type-card" onclick="setType('supply_chain',this)">
             <div class="type-name">Supply Chain Focus</div>
@@ -396,8 +396,7 @@
       </button>
 
       <div id="gate-msg" style="display:none" class="gate-msg">
-        Subscription required.
-        <a href="/" style="color:var(--cyan)">Upgrade →</a>
+        Owner authorization required for AI synthesis.
         <br><br>
         <input type="password" id="owner-secret" placeholder="Owner secret" style="margin-bottom:0;margin-top:8px;"/>
       </div>
@@ -408,53 +407,9 @@
       <div style="background:var(--card);border:1px solid var(--border);border-radius:8px;overflow:hidden;">
         <div style="padding:12px 14px;border-bottom:1px solid var(--border);font:700 10px var(--mono);color:var(--cyan);letter-spacing:.1em;text-transform:uppercase;">// What this report covers</div>
 
-        <!-- Gray zone entities -->
-        <div style="padding:12px 14px;border-bottom:1px solid var(--border);">
-          <div style="font:600 10px var(--sans);color:var(--white);margin-bottom:8px;">Gray Zone Entities</div>
-          <div id="preview-entities">
-            <div class="preview-entity">
-              <div class="pe-score red">0.68</div>
-              <div class="pe-body"><div class="pe-name">SkyRover / Knowact</div><div class="pe-flags">11 flags · 6 critical · Direct DJI cloud connection</div></div>
-            </div>
-            <div class="preview-entity">
-              <div class="pe-score red">0.64</div>
-              <div class="pe-body"><div class="pe-name">Anzu Robotics</div><div class="pe-flags">12 flags · 4 critical · TX AG lawsuit active</div></div>
-            </div>
-            <div class="preview-entity">
-              <div class="pe-score amber">0.40</div>
-              <div class="pe-body"><div class="pe-name">Cogito / SPECTA</div><div class="pe-flags">6 flags · 4 critical · Identical DJI Air 3 PCBs</div></div>
-            </div>
-            <div class="preview-entity">
-              <div class="pe-score amber">0.32</div>
-              <div class="pe-body"><div class="pe-name">Autel Robotics</div><div class="pe-flags">5 flags · 3 critical · FY2025 §1709 named</div></div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Top predictions -->
-        <div style="padding:12px 14px;border-bottom:1px solid var(--border);">
-          <div style="font:600 10px var(--sans);color:var(--white);margin-bottom:8px;">Top PIE Predictions</div>
-          <div class="preview-pred"><span class="pp-pct amber">84%</span><span class="pp-event">FLIR Boson 640 allocation tightens</span><span class="pp-tf">H2 2026</span></div>
-          <div class="preview-pred"><span class="pp-pct red">82%</span><span class="pp-event">Jetson Orin NX allocation-only for defense</span><span class="pp-tf">Q3 2026</span></div>
-          <div class="preview-pred"><span class="pp-pct amber">81%</span><span class="pp-event">Mesh radio bottleneck — 5 of 29 NDAA-clean</span><span class="pp-tf">Q3–Q4</span></div>
-          <div class="preview-pred"><span class="pp-pct red">79%</span><span class="pp-event">FCC firmware cliff — 3 deadlines converge</span><span class="pp-tf">Jan 2027</span></div>
-          <div class="preview-pred"><span class="pp-pct red">77%</span><span class="pp-event">Federal enforcement against gray zone buyers</span><span class="pp-tf">H2 2026</span></div>
-        </div>
-
-        <!-- What's in the report -->
-        <div style="padding:12px 14px;">
-          <div style="font:600 10px var(--sans);color:var(--white);margin-bottom:8px;">Report includes</div>
-          <div class="include-item">✓ AI-written executive assessment (Claude)</div>
-          <div class="include-item">✓ Gray zone risk scores with sourced evidence</div>
-          <div class="include-item">✓ Critical and warning flag table (up to 12)</div>
-          <div class="include-item">✓ PIE predictions with model breakdown</div>
-          <div class="include-item">✓ NDAA + FCC compliance status per entity</div>
-          <div class="include-item">✓ Methodology and data source citations</div>
-          <div class="include-item">✓ PDF-ready for procurement submission</div>
-        </div>
+        <div id="report-evidence" aria-live="polite" style="padding:14px;line-height:1.5;font-size:13px">Loading report evidence…</div>
       </div>
     </div>
-
   </div><!-- /grid -->
 </div>
 
@@ -469,6 +424,48 @@
   <div id="report-doc"></div>
 </div>
 
+<script type="module">
+import {reportInputs} from '/static/report-evidence.mjs';
+const panel = document.getElementById('report-evidence');
+async function dataset(type) {
+  const response = await fetch('/api/data?type=' + type);
+  if (!response.ok) throw new Error('Evidence unavailable');
+  const envelope = await response.json();
+  return envelope.data ?? envelope;
+}
+try {
+  const [flags, brief] = await Promise.all([dataset('flags'), dataset('pie_brief')]);
+  const {counts, evidence, current} = reportInputs(flags, brief);
+  for (const name of ['critical', 'high', 'warning', 'flags']) {
+    document.getElementById('sc-' + name).textContent = name === 'flags' ? counts.total : counts[name];
+  }
+  panel.textContent = current.length + ' flags in the current window. Totals include background records.';
+  if (evidence?.collected_at) {
+    const stamp = document.createElement('p');
+    stamp.textContent = 'Collected through ' + evidence.collected_at.slice(0,16).replace('T',' ') + ' UTC';
+    panel.append(stamp);
+    for (const [title, items] of [['Publisher headlines', evidence.headlines], ['Federal obligations', evidence.obligations]]) {
+      if (!items.length) continue;
+      const heading = document.createElement('strong');
+      heading.textContent = title;
+      panel.append(heading);
+      for (const item of items.slice(0, 4)) {
+        const row = document.createElement('p'), link = document.createElement('a');
+        row.dataset.observation = item.observation_id;
+        link.href = item.url;
+        link.style.color = 'var(--cyan)';
+        link.textContent = item.title;
+        row.append(item.date + ' · ',link);
+        panel.append(row);
+      }
+    }
+  } else {
+    panel.append(' Dated collector evidence is unavailable.');
+  }
+} catch {
+  panel.textContent = 'Report inputs unavailable. Check the daily brief and source coverage.';
+}
+</script>
 <script>
 var currentType = 'full';
 
@@ -494,37 +491,10 @@ function setType(val, el) {
   if (el) el.classList.add('active');
 }
 
-var SUB_TOKEN_KEY = 'wingman_sub_token';
-var PROXY_SECRET_KEY = 'wingman_proxy_secret';
-
-function getAuth() {
-  return {
-    subToken:    localStorage.getItem(SUB_TOKEN_KEY) || '',
-    proxySecret: document.getElementById('owner-secret')?.value || localStorage.getItem(PROXY_SECRET_KEY) || '',
-  };
-}
-
-async function checkAccess() {
-  const { subToken, proxySecret } = getAuth();
-  if (proxySecret) return { ok: true, via: 'owner' };
-  if (subToken) {
-    // Quick token format check
-    try { JSON.parse(atob(subToken)); return { ok: true, via: 'sub' }; } catch {}
-  }
-  return { ok: false };
-}
-
 async function generateReport() {
-  // Persist typed proxy secret to localStorage so getAuth() finds it on retry
-  const typedSecret = document.getElementById('owner-secret')?.value?.trim();
-  if (typedSecret) localStorage.setItem(PROXY_SECRET_KEY, typedSecret);
-
-  const access = await checkAccess();
-  if (!access.ok) {
-    document.getElementById('gate-msg').style.display = 'block';
-    return;
-  }
-  document.getElementById('gate-msg').style.display = 'none';
+  const proxySecret = document.getElementById('owner-secret').value.trim();
+  document.getElementById('gate-msg').style.display = proxySecret ? 'none' : 'block';
+  if (!proxySecret) return;
 
   const btn = document.getElementById('gen-btn');
   btn.disabled = true;
@@ -533,7 +503,6 @@ async function generateReport() {
   const statusEl = document.getElementById('gen-status');
   if (statusEl) { statusEl.textContent = 'Contacting PIE intelligence engine…'; statusEl.style.display = 'block'; }
 
-  const { subToken, proxySecret } = getAuth();
   const subject    = document.getElementById('subject-input').value.trim();
   const reportType = document.getElementById('report-type').value;
 
@@ -544,7 +513,7 @@ async function generateReport() {
     const res = await fetch('/api/compliance/report', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ token: subToken, subject, report_type: reportType, proxy_secret: proxySecret }),
+      body: JSON.stringify({ subject, report_type: reportType }),
     });
 
     if (res.status === 401) {
@@ -582,151 +551,36 @@ async function generateReport() {
 
 function renderReport(d) {
   const m  = d.meta;
-  const ex = d.executive_summary;
-  const gz = d.gray_zone_entities || [];
-  const cf = d.critical_flags || [];
-  const sf = d.supply_chain_flags || [];
-  const pr = d.predictions || [];
-  const pf = d.procurement_flags || [];
-  const meth = d.methodology;
-
-  const riskColor = ex.risk_level === 'HIGH' ? 'red' : ex.risk_level === 'MEDIUM' ? 'amber' : 'green';
-
-  let html = `
-  <div class="r-header">
-    <div class="r-logo">UAS-</div>
-    <div class="r-title">${esc(m.title)}</div>
-    <div class="r-subtitle">${esc(m.subtitle)}</div>
-    <div class="r-meta">
-      <div class="r-meta-item"><div class="r-meta-label">Report ID</div><div class="r-meta-value">${esc(m.report_id)}</div></div>
-      <div class="r-meta-item"><div class="r-meta-label">Generated</div><div class="r-meta-value">${esc(m.generated)}</div></div>
-      <div class="r-meta-item"><div class="r-meta-label">Pipeline</div><div class="r-meta-value">${esc(m.generated_by)}</div></div>
-      <div class="r-meta-item"><div class="r-meta-label">Classification</div><div class="r-meta-value">${esc(m.classification)}</div></div>
-    </div>
-  </div>
-  <div class="r-body">
-
-  <div class="r-section">
-    <div class="r-section-title">Executive Summary</div>
-    <div class="r-stats">
-      <div class="r-stat"><div class="r-stat-num ${riskColor}">${ex.total_flags}</div><div class="r-stat-lbl">Total Flags</div></div>
-      <div class="r-stat"><div class="r-stat-num red">${ex.critical_flags}</div><div class="r-stat-lbl">Critical</div></div>
-      <div class="r-stat"><div class="r-stat-num amber">${ex.gray_zone_entities}</div><div class="r-stat-lbl">Gray Zone Entities</div></div>
-      <div class="r-stat"><div class="r-stat-num">${ex.supply_flags}</div><div class="r-stat-lbl">Supply Flags</div></div>
-    </div>
-    <div class="r-exec">
-      <p><strong>Risk Level:</strong> <span class="r-risk-badge ${ex.risk_level}">${ex.risk_level}</span>${ex.ai_synthesized ? '<span style="font:600 10px monospace;margin-left:8px;padding:1px 6px;background:#f0fdf4;color:#16a34a;border:1px solid #86efac;border-radius:3px;">AI SYNTHESIZED</span>' : ''}</p>
-      ${ex.key_finding.split('\n\n').map(para => '<p>' + esc(para) + '</p>').join('')}
-    </div>
-  </div>`;
-
-  // Gray zone entities
-  if (gz.length > 0) {
-    html += `<div class="r-section"><div class="r-section-title">Gray Zone Entity Analysis</div>
-    <table class="r-table">
-      <tr><th>Entity</th><th>Score</th><th>Risk Tier</th><th>Country</th><th>NDAA Status</th><th>Key Signal</th></tr>
-      ${gz.map(e => `<tr class="r-flag-row">
-        <td>${esc(e.name)}</td>
-        <td><b>${(e.score*100).toFixed(0)}%</b></td>
-        <td><span class="r-risk-badge ${e.risk}">${e.risk}</span></td>
-        <td>${esc(e.country)}</td>
-        <td>${e.ndaa_status || 'Non-compliant'}</td>
-        <td style="color:#6b6358;font-size:10px">${esc((e.key_flag||'').slice(0,120))}</td>
-      </tr>`).join('')}
-    </table></div>`;
+  const counts = d.raw_flag_counts || {};
+  const text = typeof d.executive_summary === 'string' ? d.executive_summary : d.executive_summary?.key_finding;
+  const digest = d.collector_evidence;
+  const sections = [];
+  const section = (name, content) => `<div class="r-section"><div class="r-section-title">${esc(name)}</div>${content}</div>`;
+  const stats = [['Total flags', counts.total], ['Critical', counts.critical], ['High', counts.high], ['Warnings', counts.warning]];
+  sections.push(section('Executive summary', `<div class="r-stats">${stats.map(([label, n]) =>
+    `<div class="r-stat"><div class="r-stat-num">${esc(String(n ?? '—'))}</div><div class="r-stat-lbl">${label}</div></div>`).join('')}</div>
+    <p>Counts include background records. ${esc(String(d.current_count ?? '—'))} in the current window.</p>
+    <div class="r-exec"><p>${esc(text || 'Summary unavailable')}</p></div>`));
+  if (digest) {
+    for (const [label, rows] of [['Publisher headlines', digest.headlines], ['Federal obligations', digest.obligations]]) {
+      if (rows?.length) sections.push(section(label, rows.map(r =>
+        `<p>${esc(r.date)} · <a rel="noopener noreferrer" href="${esc(r.url)}">${esc(r.title)}</a></p>`).join('')));
+    }
+    if (Number.isInteger(digest.priced_count)) sections.push(section('Catalog observations',
+      `<p>${digest.priced_count} priced records across ${esc(String(digest.vendor_count))} vendor catalogs. Collected through ${esc(digest.collected_at)}.</p>`));
   }
-
-  // Critical flags
-  if (cf.length > 0) {
-    html += `<div class="r-section"><div class="r-section-title">Critical Severity Flags</div>
-    <table class="r-table">
-      <tr><th>Flag</th><th>Detail</th><th>Confidence</th></tr>
-      ${cf.map(f => `<tr class="r-flag-row">
-        <td><span class="sev-dot critical"></span>${esc(f.title)}</td>
-        <td style="color:#6b6358;font-size:10px">${esc((f.detail||'').slice(0,200))}</td>
-        <td>${f.confidence ? Math.round(f.confidence*100)+'%' : '—'}</td>
-      </tr>`).join('')}
-    </table></div>`;
-  }
-
-  // Supply chain flags
-  if (sf.length > 0) {
-    html += `<div class="r-section"><div class="r-section-title">Supply Chain Risk Flags</div>
-    <table class="r-table">
-      <tr><th>Signal</th><th>Detail</th><th>Confidence</th></tr>
-      ${sf.map(f => `<tr>
-        <td><span class="sev-dot warning"></span>${esc(f.title)}</td>
-        <td style="color:#6b6358;font-size:10px">${esc((f.detail||'').slice(0,200))}</td>
-        <td>${f.confidence ? Math.round(f.confidence*100)+'%' : '—'}</td>
-      </tr>`).join('')}
-    </table></div>`;
-  }
-
-  // Predictions
-  if (pr.length > 0) {
-    html += `<div class="r-section"><div class="r-section-title">Intelligence Predictions — PIE Engine (≥60% probability, 3-model cross-validation)</div>
-    <table class="r-table">
-      <tr><th>Event</th><th>Timeframe</th><th>Probability</th><th>Confidence</th><th>Impact</th><th>CV</th></tr>
-      ${pr.map(p => {
-        const pct  = Math.round(p.probability * 100);
-        const conf = p.confidence ? Math.round(p.confidence * 100) : null;
-        const cls  = pct >= 80 ? 'high' : pct >= 65 ? 'med' : '';
-        const driverHtml = (p.drivers||[]).slice(0,3).map(d => `<div style="font-size:10px;color:#6b6358;margin-top:2px">→ ${esc(d)}</div>`).join('');
-        const modelsHtml = (p.model_outputs||[]).map(m => {
-          const mp = Math.round((m.probability||0)*100);
-          return `<span style="font:600 10px monospace;padding:1px 4px;background:#f1f0ec;border-radius:2px;margin-right:3px">${esc(m.model||'')} ${mp}%</span>`;
-        }).join('');
-        return `<tr class="r-pred-row">
-          <td>${esc(p.event)}${driverHtml}</td>
-          <td>${esc(p.timeframe)}</td>
-          <td>
-            <div class="prob-bar">
-              <div class="prob-fill ${cls}" style="width:${pct}px;max-width:60px"></div>
-              <span>${pct}%</span>
-            </div>
-          </td>
-          <td style="font-size:10px;color:#6b6358">${conf !== null ? conf+'%' : '—'}</td>
-          <td><span class="r-risk-badge ${p.impact?.toUpperCase()}">${(p.impact||'').toUpperCase()}</span></td>
-          <td>${p.cross_validated ? '<span class="cv-badge">✓ CV</span>' : '—'}${modelsHtml ? '<br/><span style="display:block;margin-top:3px">' + modelsHtml + '</span>' : ''}</td>
-        </tr>`;
-      }).join('')}
-    </table></div>`;
-  }
-
-  // Procurement flags
-  if (pf.length > 0) {
-    html += `<div class="r-section"><div class="r-section-title">Procurement Signal Flags</div>
-    <table class="r-table">
-      <tr><th>Signal</th><th>Detail</th><th>Confidence</th></tr>
-      ${pf.map(f => `<tr>
-        <td>${esc(f.title)}</td>
-        <td style="color:#6b6358;font-size:10px">${esc((f.detail||'').slice(0,200))}</td>
-        <td>${f.confidence ? Math.round(f.confidence*100)+'%' : '—'}</td>
-      </tr>`).join('')}
-    </table></div>`;
-  }
-
-  // Methodology
-  html += `<div class="r-section"><div class="r-section-title">Methodology & Data Sources</div>
-  <div class="r-methodology">
-    <strong>Data Sources:</strong> ${meth.data_sources.join(' · ')}<br><br>
-    <strong>Gray Zone Scoring Dimensions:</strong><br>
-    ${meth.gray_zone_dimensions.map(d => '• ' + d).join('<br>')}<br><br>
-    <em>${esc(meth.disclaimer)}</em>
-  </div></div>
-
-  </div><!-- r-body -->
-  <div class="r-footer">
-    <span>UAS-Intelligence · uas-forge.com · Jeremiah@midwestniceuas.com</span>
-    <span>${esc(m.report_id)} · ${esc(m.generated)}</span>
-  </div>`;
-
-  document.getElementById('report-doc').innerHTML = html;
+  if (d.critical_flags?.length) sections.push(section('Current critical flags', d.critical_flags.map(f =>
+    `<p>${esc(f.date)} · <strong>${esc(f.title)}</strong><br>${esc(f.detail)}</p>`).join('')));
+  const actions = Array.isArray(d.recommendations) ? d.recommendations.filter(r => typeof r === 'string') : [];
+  if (actions.length) sections.push(section('Recommendations', actions.map(r => `<p>${esc(r)}</p>`).join('')));
+  document.getElementById('report-doc').innerHTML = `<div class="r-header"><div class="r-title">${esc(m.title)}</div>
+    <div class="r-subtitle">${esc(m.subtitle)}</div><p>${esc(m.report_id)} · ${esc(m.generated)}</p></div>
+    <div class="r-body">${sections.join('')}</div><div class="r-footer">UAS Patterns · Verify primary sources before acting.</div>`;
 }
 
 function esc(s) {
   if (!s) return '';
-  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 </script>
 <!-- Analytics injected by build_static.py (unified _ANALYTICS_SNIPPET + _UNIFIED_NAV) -->

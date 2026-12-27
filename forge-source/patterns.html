@@ -552,12 +552,12 @@ a.brief-source-chip:hover{color:var(--text-s);border-color:var(--border-hi)}
         <option value="date-desc" selected>Newest first</option>
         <option value="severity">Most critical first</option>
         <option value="date-asc">Oldest first</option>
-        <option value="severity">Severity</option>
         <option value="type">Type A→Z</option>
       </select>
       <span style="font:10px var(--mono);color:var(--text-d)">View:</span>
       <select id="flag-view" onchange="renderFlags()" style="background:var(--surface);border:1px solid var(--border);border-radius:6px;padding:6px 10px;font:11px var(--mono);color:var(--text);outline:none;-webkit-appearance:menulist;appearance:menulist;min-height:32px">
-        <option value="grouped" selected>Grouped</option>
+        <option value="recent" selected>Recent evidence · 30 days</option>
+        <option value="grouped">Grouped</option>
         <option value="flat">All flags</option>
       </select>
       <span id="flag-count" style="font:10px var(--mono);color:var(--text-d);margin-left:auto"></span>
@@ -1371,6 +1371,7 @@ let PARTS_CANONICAL = null; // forge_parts_canonical.json
 let PLATFORM_COOCCUR = null; // forge_platform_cooccurrence.json
 
 const FLAG_META = {
+  publisher_report: {label:"Publisher headline",badge:"badge-cyan",sev:"info",icon:"↗"},
   procurement_spike: {label:"Procurement Spike",badge:"badge-red",sev:"critical",icon:"▲"},
   supply_constraint: {label:"Supply Constraint",badge:"badge-warning",sev:"warning",icon:"⬡"},
   supply_chain_risk: {label:"Supply Chain Risk",badge:"badge-warning",sev:"warning",icon:"⬡"},
@@ -1566,7 +1567,7 @@ let OUTCOMES = [];  // prediction_outcomes.json — resolved calls (✓/✗)
 let activeTab = "flags";
 let activeSeverity = "all"; // kept for compat but unused in new logic
 // ── Hide-based filter sets (empty = show all, add items to hide them) ──
-let hiddenSeverities = new Set(['info']); // default: hide low-priority info flags
+let hiddenSeverities = new Set(); // Include dated publisher reports in the recent view.
 let hiddenTypes = new Set(); // grayzone types not hidden by default — deprioritized in sort order instead
 let hiddenRegions = new Set();
 let selectedFlag = null;
@@ -1791,8 +1792,16 @@ function deltaBadge(badge, days) {
 
 // Small pill shown on a flag card: NEW / ESCALATED / EASED, plus a "persistent
 // Nd" age cue for long-unresolved signals. Quiet for ordinary active flags.
+function evidenceDay(f) {
+  return String(f.source_published_at || f.evidence_date || f.first_seen || f.timestamp || '').slice(0,10);
+}
+function isBackground(f) {
+  const age = Date.now() - Date.parse(evidenceDay(f));
+  return f.evidence_window === 'background' || !Number.isFinite(age) || age < 0 || age >= 30*86400000;
+}
 function lcBadge(f){
   if(!f) return '';
+  if (isBackground(f)) return ' <span class="badge">Background</span>';
   const s = f.status;
   const age = (typeof f.age_days === 'number') ? f.age_days : null;
   let pill = '';
@@ -1801,7 +1810,7 @@ function lcBadge(f){
   else if(s === 'deescalated') pill = `<span style="font:700 8px var(--mono);color:#0c0c0a;background:var(--cyan,#22d3ee);padding:1px 5px;border-radius:3px;letter-spacing:.05em">⬇ EASED</span>`;
   let ageTag = '';
   if(age !== null){
-    if(age <= 1)       ageTag = `<span style="font:9px var(--mono);color:var(--text-d)">today</span>`;
+    if(age === 0)       ageTag = `<span style="font:9px var(--mono);color:var(--text-d)">newly indexed</span>`;
     else if(age >= 30) ageTag = `<span title="unresolved ${age} days" style="font:9px var(--mono);color:var(--warning,#f97316)">persistent ${age}d</span>`;
   }
   return (pill||ageTag) ? `<span style="display:inline-flex;gap:5px;align-items:center;margin-left:6px;vertical-align:middle">${pill}${ageTag}</span>` : '';
@@ -2113,7 +2122,7 @@ function renderBriefPanel(b){
   try {
     const briefGenMs = b.generated_at ? new Date(b.generated_at).getTime() : 0;
     if (briefGenMs && typeof FLAGS !== 'undefined' && Array.isArray(FLAGS) && FLAGS.length) {
-      const newerFlags = FLAGS.filter(f => f.timestamp && new Date(f.timestamp).getTime() > briefGenMs);
+      const newerFlags = FLAGS.filter(f => !isBackground(f) && Date.parse(f.source_published_at) > briefGenMs);
       if (newerFlags.length) {
         // Prefer critical, then warning, then anything
         newerFlags.sort((fa,fb) => {
@@ -2561,18 +2570,20 @@ function renderFlags() {
   const sortVal = document.getElementById("flag-sort")?.value || "date-desc";
   if (sortVal === "confidence-desc") flags.sort((a,b) => (b.confidence||0) - (a.confidence||0));
   else if (sortVal === "confidence-asc") flags.sort((a,b) => (a.confidence||0) - (b.confidence||0));
-  else if (sortVal === "date-desc") flags.sort((a,b) => (b.timestamp||"").localeCompare(a.timestamp||""));
-  else if (sortVal === "date-asc") flags.sort((a,b) => (a.timestamp||"").localeCompare(b.timestamp||""));
+  else if (sortVal === "date-desc") flags.sort((a,b) => evidenceDay(b).localeCompare(evidenceDay(a)));
+  else if (sortVal === "date-asc") flags.sort((a,b) => evidenceDay(a).localeCompare(evidenceDay(b)));
   else if (sortVal === "severity") flags.sort((a,b) => SEV_WEIGHT[flagSeverity(a)] - SEV_WEIGHT[flagSeverity(b)]);
   else if (sortVal === "type") flags.sort((a,b) => (a.flag_type||"").localeCompare(b.flag_type||""));
 
   // Count display
   const countEl = document.getElementById("flag-count");
   
-  const viewMode = document.getElementById("flag-view")?.value || "grouped";
+  const viewMode = document.getElementById("flag-view")?.value || "recent";
+  // Text search and watchlists always include historical matches.
+  if (viewMode === "recent" && !searchQ && !wlFilterOn) flags = flags.filter(f => !isBackground(f));
 
   if (flags.length === 0 && FLAGS.length > 0) {
-    list.innerHTML = `<div style="color:var(--text-d);font-size:12px;padding:20px;text-align:center">No flags match your filter. ${FLAGS.length} flags total.</div>`;
+    list.innerHTML = `<div style="color:var(--text-d);font-size:12px;padding:20px;text-align:center">No matching flags. Choose All flags to include background records. ${FLAGS.length} flags total.</div>`;
     if (countEl) countEl.textContent = `0 of ${FLAGS.length} flags`;
     return;
   }
@@ -2610,6 +2621,10 @@ function renderFlags() {
     }
     groupOrder.sort((a, b) => {
       const ga = groups[a], gb = groups[b];
+      if (sortVal === 'date-desc' || sortVal === 'date-asc') {
+        const order = evidenceDay(ga[0]).localeCompare(evidenceDay(gb[0]));
+        if (order) return sortVal === 'date-desc' ? -order : order;
+      }
       const aPri = groupTypePriority(ga);
       const bPri = groupTypePriority(gb);
       if (aPri !== bPri) return aPri - bPri; // lower priority number = higher in list
@@ -2692,8 +2707,7 @@ function renderFlags() {
   
   list.innerHTML = flags.map(f => {
     const m = FLAG_META[f.flag_type] || {label:"Unknown",badge:"badge-amber",sev:"info",icon:"?"};
-    const d = f.timestamp ? new Date(f.timestamp) : null;
-    const date = (d && !isNaN(d)) ? d.toLocaleDateString() : '';
+    const date = esc((f.source_published_at ? 'Published ' : 'First indexed ') + evidenceDay(f));
     const regions = extractRegions(f);
     const regionTags = regions.length ? regions.map(r => `<span class="badge badge-blue" style="font-size:10px;padding:1px 5px">${r}</span>`).join(" ") : "";
     return `<div class="flag-card" data-id="${esc(f.id)}">
@@ -2781,14 +2795,13 @@ function renderFlagDetail() {
   const targetHash = '#flag=' + encodeURIComponent(f.id);
   if (location.hash !== targetHash) history.pushState(null, '', targetHash);
   const m = FLAG_META[f.flag_type] || {};
-  const _d = f.timestamp ? new Date(f.timestamp) : null;
-  const date = (_d && !isNaN(_d)) ? _d.toLocaleDateString() : '';
+  const date = esc((isBackground(f) ? 'Background · ' : '') + (f.source_published_at ? 'Published ' : 'First indexed ') + evidenceDay(f));
   document.getElementById("flag-modal-meta").innerHTML =
     `<span class="sev sev-${flagSeverity(f)}"></span>
      <span class="badge ${m.badge}">${m.icon||""} ${m.label||""}</span>
      <span style="font:10px var(--mono);color:var(--text-d)">${date}</span>`;
   document.getElementById("flag-modal-title").textContent = f.title || "";
-  let html = "";
+  let html = isBackground(f) ? '<p><strong>Background record.</strong> A repeat match does not confirm the current status of the original claim below.</p>' : "";
   html += `<div style="font:400 12px var(--font);color:var(--text-s);line-height:1.6;margin-bottom:12px">${esc_(f.detail)}</div>`;
   html += PatternsFlagEvidence.panel(f);
   html += `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
@@ -2912,7 +2925,7 @@ function renderPlatforms() {
      finding:"DJI Mini 4 Pro clone. Direct DJI cloud. 9+ shell companies. OcuSync frequency fingerprint confirmed. App = DJI Fly fork.",
      flags:FLAGS.filter(f=>(f.title||'').includes('SkyRover')).length,
      sources:[{name:"FCC Covered List",url:"https://www.fcc.gov/supplychain/coveredlist"},{name:"DroneDJ Analysis",url:"https://dronedj.com/2024/07/18/skyrover-knowact-dji-clone-analysis/"}]},
-    {name:"Anzu Robotics",score:0.782,tier:"CRITICAL",hq:"Austin, TX → XTI Aerospace (NASDAQ: XTIA)",status:"Product discontinued. Active TX AG litigation.",
+    {name:"Anzu Robotics",score:0.782,tier:"CRITICAL",hq:"Austin, TX → XTI Aerospace (NASDAQ: XTIA)",status:"Texas filing reported in February 2026. Current case status unverified.",
      finding:"DJI Mavic 3 licensed derivative. DJI retains crypto signing keys. ~50% Chinese components. 3 PDs holding dead hardware.",
      flags:FLAGS.filter(f=>(f.title||'').includes('Anzu')).length,
      sources:[{name:"TX AG Complaint",url:"https://www.texasattorneygeneral.gov/news/releases/attorney-general-ken-paxton-sues-anzu-robotics"},{name:"DroneLife",url:"https://dronelife.com/2024/09/26/anzu-robotics-discontinues-raptor-drone/"}]},
@@ -2927,7 +2940,7 @@ function renderPlatforms() {
   ];
 
   const gzContainer = document.getElementById("grayzone-entities");
-  gzContainer.innerHTML = gzEntities.map(function(gz,gi) {
+  gzContainer.innerHTML = '<p>Historical profiles and legacy scores. Open a profile to check dated signals.</p>' + gzEntities.map(function(gz,gi) {
     var tc = gz.tier==="CRITICAL"?"var(--red)":"var(--orange)";
     return '<div style="background:var(--card);border:1px solid var(--border);border-radius:8px;padding:10px 12px;border-left:3px solid '+tc+';cursor:pointer" data-gz-idx="'+gi+'">'
       +'<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">'
@@ -2960,7 +2973,7 @@ function renderPlatforms() {
       body += '<div style="background:var(--surface);border-radius:6px;padding:8px 10px;margin-bottom:10px"><div style="font:500 10px var(--mono);color:var(--text-d);margin-bottom:2px">HQ</div><div style="font:400 11px var(--font);color:var(--text-s)">'+gz.hq+'</div></div>';
       body += '<div style="background:var(--surface);border-radius:6px;padding:8px 10px;margin-bottom:10px"><div style="font:500 10px var(--mono);color:var(--text-d);margin-bottom:2px">KEY FINDING</div><div style="font:400 11px var(--font);color:var(--text-s);line-height:1.5">'+gz.finding+'</div></div>';
       body += '<div style="background:'+tc+'12;border:1px solid '+tc+'30;border-radius:6px;padding:8px 10px;margin-bottom:10px;font:500 11px var(--font);color:'+tc+'">'+gz.status+'</div>';
-      if (relFlags.length) { body += '<div><div style="font:600 10px var(--mono);color:var(--text-d);margin-bottom:6px">Related PIE Flags ('+relFlags.length+')</div>'+relFlags.slice(0,5).map(function(f){return '<div style="background:var(--surface);border-radius:6px;padding:6px 9px;margin-bottom:4px;font:400 10px var(--font);color:var(--text-s)">'+esc(f.title)+'</div>';}).join("")+'</div>'; }
+      if (relFlags.length) { body += '<div><div style="font:600 10px var(--mono);color:var(--text-d);margin-bottom:6px">Related PIE Flags ('+relFlags.length+')</div>'+relFlags.slice(0,5).map(function(f){return '<div style="background:var(--surface);border-radius:6px;padding:6px 9px;margin-bottom:4px;font:400 10px var(--font);color:var(--text-s)">'+esc((isBackground(f) ? 'Background · ' : '') + evidenceDay(f) + ' · ' + f.title)+'</div>';}).join("")+'</div>'; }
       if ((gz.sources||[]).length) { body += '<div style="margin-top:10px"><div style="font:600 10px var(--mono);color:var(--text-d);margin-bottom:5px">SOURCES</div><div style="display:flex;flex-direction:column;gap:4px">'+gz.sources.map(function(s){return '<div style="background:var(--surface);border-radius:5px;padding:6px 9px">'+(s.url?'<a href="'+s.url+'" target="_blank" rel="noopener" style="font:500 11px var(--font);color:var(--cyan);text-decoration:none">'+s.name+' ↗</a>':'<span style="font:500 11px var(--font);color:var(--text-s)">'+s.name+'</span>')+'</div>';}).join('')+'</div></div>'; }
       openDetailModal(gz.name, gz.hq, body);
     });
@@ -3709,11 +3722,12 @@ async function generateReport() {
   const metricRows = [
     ['Total Flags',    'total_flags',       v => v != null ? Math.round(v) : '—'],
     ['NDAA Ratio',     'ndaa_ratio',        v => v != null ? v.toFixed(1)+'%' : '—'],
-    ['Parts in DB',    'total_parts',       v => v != null ? Math.round(v).toLocaleString() : '—'],
-    ['Intel Velocity', 'intel_velocity_7d', v => v != null ? v.toFixed(1)+'/day' : '—'],
+    ['Parts in DB',    'parts_total',       v => v != null ? Math.round(v).toLocaleString() : '—'],
+    ['Intel Velocity', 'intel_velocity', v => v != null ? v.toFixed(1)+'/day' : '—'],
   ];
   for (const [label, key, fmt] of metricRows) {
-    const fv = first[key], lv = last[key];
+    const alias = {parts_total: 'total_parts', intel_velocity: 'intel_velocity_7d'}[key];
+    const fv = first[key] ?? first[alias], lv = last[key] ?? last[alias];
     const delta = (fv != null && lv != null) ? lv - fv : null;
     const sign  = delta > 0.01 ? '+' : '';
     md += `| ${label} | ${fmt(fv)} | ${fmt(lv)} | ${delta != null ? sign+fmt(delta) : '—'} |
@@ -3721,6 +3735,33 @@ async function generateReport() {
   }
   md += `
 `;
+
+  // Keep the original source dates separate from the report generation date.
+  md += '## Collector evidence\n\n';
+  try {
+    const response = await fetch('/api/data?type=pie_brief', {signal: AbortSignal.timeout(8000)});
+    if (!response.ok) throw new Error('Brief unavailable');
+    const body = await response.json();
+    const evidence = (body.data || body).collector_evidence;
+    if (!evidence?.collected_at) throw new Error('No receipt');
+    const clean = s => String(s ?? '').replace(/[\r\n]+/g,' ').replace(/[\\\[\]*_<>]/g,'\\$&');
+    const inRange = date => date >= first.date && date <= last.date;
+    const lines = [];
+    for (const row of [...evidence.headlines, ...evidence.obligations]) {
+      const day = row.pub_date || row.date;
+      if (!inRange(day)) continue;
+      const url = new URL(row.url);
+      if (url.protocol !== 'https:' || url.username || url.password) continue;
+      lines.push(`- ${clean(day)} · ${row.pub_date ? 'Publisher headline' : 'Federal obligation'} · [${clean(row.title || row.program)}](<${url.href}>) · ${clean(row.observation_id)}`);
+    }
+    md += `Latest collection through ${clean(evidence.collected_at)}. Selected sources dated within the report period.\n\n`;
+    md += (lines.join('\n') || 'No dated selections in this period.') + '\n\n';
+    if (inRange(evidence.collected_at.slice(0,10))) {
+      md += `Catalog snapshot · ${Number(evidence.priced_count)} priced records across ${Number(evidence.vendor_count)} vendors. ${Number(evidence.reference_count)} source references.\n\n`;
+    }
+  } catch {
+    md += 'Collector evidence unavailable for this download.\n\n';
+  }
 
   // Trend signals
   if (trends && trends.trends) {
@@ -4540,7 +4581,7 @@ const MANUFACTURERS = [
     programs: ["Gray zone DFR marketing", "Several PDs holding dead hardware"],
     platforms_in_forge: [],
     key_risk: "DJI Mavic 3 licensed derivative. DJI retains crypto signing keys — Anzu cannot update firmware independently. Product line discontinued after DJI license termination.",
-    dependency_note: "Agencies that bought Anzu thinking they were buying non-DJI now hold DJI-controlled hardware with no support path. PIE tracks this as active gray zone.",
+    dependency_note: "Agencies that bought Anzu thinking they were buying non-DJI now hold DJI-controlled hardware with no support path. Historical profile. Verify current ownership and support directly.",
     acquisition_probability: 0,
     acquirers: ["N/A — product line dead"],
     ndaa_status: "Non-compliant — DJI derivative",
@@ -5427,7 +5468,7 @@ function renderManufacturers() {
       if (m.dependency_note) body += '<div style="background:var(--surface);border-radius:6px;padding:8px 10px;margin-bottom:8px"><div style="font:500 10px var(--mono);color:var(--text-d);margin-bottom:2px">SUPPLY CHAIN</div><div style="font:400 11px var(--font);color:var(--text-s);line-height:1.5">'+m.dependency_note+'</div></div>';
       if (m.funding) body += '<div style="background:var(--surface);border-radius:6px;padding:8px 10px;margin-bottom:8px"><div style="font:500 10px var(--mono);color:var(--text-d);margin-bottom:2px">FUNDING</div><div style="font:600 11px var(--font);color:var(--text)">'+m.funding+'</div>'+(m.last_round&&m.last_round!='none'?'<div style="font:400 10px var(--font);color:var(--text-d);margin-top:2px">Last round: '+m.last_round+'</div>':'')+'</div>';
       var relFlags = FLAGS.filter(function(f){return (f.title||"").toLowerCase().indexOf((m.name||"").split(" ")[0].toLowerCase())>-1;});
-      if (relFlags.length) { body += '<div><div style="font:600 10px var(--mono);color:var(--text-d);margin-bottom:6px">Related Flags ('+relFlags.length+')</div>'+relFlags.slice(0,5).map(function(f){return '<div style="background:var(--surface);border-radius:6px;padding:6px 9px;margin-bottom:4px;font:400 10px var(--font);color:var(--text-s)">'+esc(f.title)+'</div>';}).join("")+'</div>'; }
+      if (relFlags.length) { body += '<div><div style="font:600 10px var(--mono);color:var(--text-d);margin-bottom:6px">Related Flags ('+relFlags.length+')</div>'+relFlags.slice(0,5).map(function(f){return '<div style="background:var(--surface);border-radius:6px;padding:6px 9px;margin-bottom:4px;font:400 10px var(--font);color:var(--text-s)">'+esc((isBackground(f) ? 'Background · ' : '') + evidenceDay(f) + ' · ' + f.title)+'</div>';}).join("")+'</div>'; }
 
       // ── Entity Graph cross-ref ──
       if (Object.keys(ENTITY_GRAPH).length) {
@@ -7063,6 +7104,7 @@ function getExportFlags() {
         (f.prediction||'').toLowerCase().includes(searchQ);
     });
     if (typeof wlFilterOn !== 'undefined' && wlFilterOn) flags = flags.filter(wlMatch);
+    else if (!searchQ && document.getElementById('flag-view')?.value === 'recent') flags = flags.filter(f => !isBackground(f));
   } catch(e) {
     flags = Array.isArray(FLAGS) ? FLAGS.slice() : [];
   }

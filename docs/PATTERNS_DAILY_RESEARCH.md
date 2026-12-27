@@ -17,11 +17,11 @@ and URL tracking parameters. Disappearance means **not observed**, not resolved.
 Resolution and contradiction require an explicit review bound to the exact claim
 and evidence. An available collection is not proof of complete source coverage.
 
-The `daily-navigation-v1` rank sorts material changes first, then UAS relevance,
-attached citations, source recency, and indexed severity. Source dates older than
-a year reduce background priority. This is a navigation rule, not a confidence
-score. Procurement is labeled an opportunity lead only with UAS relevance, an
-attached citation, and a source date within 90 days; the terms still need review.
+Daily navigation v2 keeps records with evidence at least 30 days old in
+background. A repeat check never resets the source date. Within the current
+window, material changes come first, followed by source recency, UAS relevance,
+citations and severity. A procurement lead needs UAS relevance, a citation and
+a source date within the past 30 days. Verify the terms with the issuer.
 Historical and undated records remain accessible through search and exact links.
 
 The evidence panel shows the recorded claim, change reason, citations, unknown
