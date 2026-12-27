@@ -277,7 +277,60 @@ function linkAssemblies(index) {
   }
 }
 
+// Category imports can repeat a disputed product with just one legacy reading.
+// Check both IDs and the archived SKU before excluding that reading from totals.
+const unverifiedListings = [
+  ['FC-1296', 'ESC-1080', '14596', 'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', 15],
+  ['STK-1075', 'ESC-1086', '143014', 'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', 11],
+  ['FC-1312', 'ESC-1101', '13178', 'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', 13],
+  ['FRM-1027', 'FRM-1355', '21678', 'multi-rotor-frames/6-quad-frames', 96],
+  ['FRM-1029', 'FRM-1357', '21676', 'multi-rotor-frames/6-quad-frames', 108],
+  ['FRM-1031', 'FRM-1358', '21679', 'multi-rotor-frames/6-quad-frames', 90],
+  ['FRM-1034', 'FRM-1360', '21673', 'multi-rotor-frames/6-quad-frames', 100],
+  ['FRM-1049', 'FRM-1383', '17597', 'multi-rotor-frames/6-quad-frames', 95],
+  ['FRM-1059', 'FRM-1385', '15817', 'multi-rotor-frames/6-quad-frames', 101],
+  ['FRM-1060', 'FRM-1386', '15819', 'multi-rotor-frames/6-quad-frames', 104],
+  ['FRM-1073', 'FRM-1393', '10147', 'multi-rotor-frames/6-quad-frames', 96],
+  ['FRM-1082', 'FRM-1400', '9390', 'multi-rotor-frames/6-quad-frames', 109],
+  ['FRM-1281', 'FRM-1468', '11073', 'multi-rotor-frames/6-quad-frames', 92],
+  ['FRM-1312', 'FRM-1480', '8865', 'multi-rotor-frames/6-quad-frames', 90],
+  ['FC-1318', 'GPS-1060', '12067', 'electronics/flight-controllers/fc-with-gps', 12],
+  ['FC-1336', 'GPS-1061', '10771', 'electronics/flight-controllers/fc-with-gps', 14],
+  ['FC-1396', 'GPS-1072', '8185', 'electronics/flight-controllers/fc-with-gps', 1],
+  ['STK-1075', 'VTX-1093', '143014', 'fpv/video-transmitters', 7]
+];
+
+function reviewRepeatedWeights(index) {
+  for (const [primary, alias, sku, directory, grams] of unverifiedListings) {
+    const item = index.get(primary);
+    const copy = index.get(alias);
+    const codes = item?.catalog_identifiers;
+    const evidence = item?.catalog_review?.weight_g;
+    if (!copy || codes?.sku !== sku || !evidence || !item.catalog_conflicts?.weight_g ||
+        item.weight_g != null || item.schema_data?.weight_g != null ||
+        copy.catalog_review?.weight_g || copy.catalog_conflicts?.weight_g ||
+        copy.catalog_identifiers || copy.catalog_same_product || copy.variant_ids ||
+        copy.weight_g !== grams || copy.schema_data?.weight_g !== grams ||
+        (copy.weight_kg != null && copy.weight_kg !== grams / 1000)) continue;
+    // reconcile() has already removed known disputed grams from the primary text.
+    const phrase = stalePhrases.get(primary);
+    const description = phrase ? copy.description?.replace(phrase, '') : copy.description;
+    const link = 'https://www.getfpv.com/' + directory + '/' + codes.listing.split('/').pop();
+    if ((copy.link || copy.url) !== link || item.name !== copy.name ||
+        item.manufacturer !== copy.manufacturer || !item.image_file || item.image_file !== copy.image_file ||
+        !item.description || item.description !== description ||
+        !identifyProduct(copy, {...codes, expected:{manufacturer:item.manufacturer}})) continue;
+    copy.description = description;
+    copy.weight_g = copy.schema_data.weight_g = null;
+    if (copy.weight_kg != null) copy.weight_kg = null;
+    copy.catalog_review ??= {reviewed_on:evidence.reviewed_on};
+    copy.catalog_review.weight_g = {...evidence, prior:[grams], related_pid:primary};
+    if (item.catalog_references) copy.catalog_references = [...item.catalog_references];
+  }
+}
+
 function reconcileOffers(index) {
+  reviewRepeatedWeights(index);
   linkAssemblies(index);
   for (const {sku,gtin,ids,observations,price,source,note} of repeatedOffers) {
     const pair = ids.map(id=>index.get(id));

@@ -1821,3 +1821,41 @@ test('TBS 5G8 RHCP mass and gain match the standard SMA patch in the Fusion pack
     assert.deepEqual(other.catalog_conflicts.weight_g, [25, 1]);
   }
 });
+
+test('secondary category readings cannot restore a disputed mass to a build', () => {
+  const primary = input('FRM-1027', {description:'Replacement kit', image_file:'kit.jpg'});
+  const {name, manufacturer, description, image_file} = primary;
+  const secondary = {
+    pid:'FRM-1355', name, manufacturer, description, image_file,
+    link:primary.link.replace('/5-quad-frames/','/6-quad-frames/'),
+    price_usd:34, approx_price:34, weight_g:96, schema_data:{weight_g:96}, weight_kg:0.096
+  };
+  const check = (extra={}, main={}) => staged({...structuredClone(secondary), ...extra},
+      {...structuredClone(primary), ...main})[0];
+  const other = check();
+  assert.equal(values.weight(other),null);
+  assert.equal(other.schema_data.weight_g,null);
+  assert.equal(other.weight_kg,null);
+  assert.deepEqual(other.catalog_review.weight_g.prior,[96]);
+  assert.equal(other.catalog_review.weight_g.related_pid,primary.pid);
+  assert.equal(other.catalog_review.weight_g.source,parts[primary.pid].weight_g.source);
+  assert.equal(other.catalog_identifiers.sku,'21678');
+  assert.equal(other.price_usd,34);
+  assert.equal(other.approx_price,34);
+  assert.equal(other.link,secondary.link);
+  assert.equal(values.weightNote(other),'Weight unavailable');
+  for (const mismatch of [{sku:'21676'}, {gtin:'1234'}, {manufacturer:'Other'},
+      {name:name+' V2'}, {description:'New carbon'}, {image_file:'other.jpg'},
+      {link:primary.link}, {pid:'FRM-OTHER'}, {weight_kg:0.051}]) {
+    const untouched = check(mismatch);
+    assert.equal(values.weight(untouched),96);
+    assert.equal(untouched.catalog_review,undefined);
+    assert.equal(untouched.catalog_identifiers,undefined);
+  }
+  assert.equal(values.weight(check({weight_g:12,schema_data:{weight_g:12},weight_kg:0.012})),12);
+  assert.equal(values.weight(check({},{sku:'21676'})),96);
+  assert.equal(values.weight(check({},{pid:'FRM-DIFFERENT'})),96);
+  assert.equal(values.weight(staged(structuredClone(secondary))[0]),96);
+  const independent = {weight_g:{prior:[96],status:'supported',note:'Scale reading for this revision'}};
+  assert.deepEqual(check({catalog_review:independent}).catalog_review,independent);
+});
