@@ -14,3 +14,5 @@ Use authenticated POST requests to `/api/wingman/report` with the existing owner
 - The body `{"check_status":true}` reads the last successful scheduled check and its timestamp. A stale timestamp warrants inspection of the budget Worker scheduled events.
 - Wingman sends `{"refresh":true}` on report questions. A 202 means a generation is pending. The client waits up to 90 seconds. During a feed mismatch or provider failure it withholds obsolete evidence.
 - To verify background operation after publication, check the read-only response for a new report ID and a scheduled trigger before sending chat requests. A subsequent unchanged check should retain that ID.
+
+Ask Wingman to “Show me the latest intelligence report” to read the saved executive summary directly. This uses the same authorized freshness check and needs no second model call. A shared chat budget error or an uncited unavailable response can also show the saved summary. Wingman labels this display separately, renders the text literally and excludes it from subsequent model history.
