@@ -1601,3 +1601,27 @@ test('Roma F5 V2 full HD kit mass is scoped to the matching frame and assembly',
     assert.equal(unverified.catalog_review,undefined);
   }
 });
+
+test('Stardust SB5 net frame weights retain edition-specific hardware and provenance', () => {
+  for (const [pid,other,hardware] of [
+    ['FRM-1285','FRM-1286','titanium'],
+    ['FRM-1286','FRM-1285','steel']
+  ]) {
+    const manufacturer = parts[pid].identifiers.expected.manufacturer;
+    const [frame] = staged(input(pid,{manufacturer}));
+    assert.equal(values.weight(frame),65);
+    assert.equal(frame.schema_data.weight_g,65);
+    assert.ok(values.weightNote(frame).includes(hardware));
+    assert.match(values.weightNote(frame),/Nominal net frame/);
+    assert.deepEqual(frame.catalog_review.weight_g.prior,[75,96]);
+    assert.equal(frame.catalog_review.weight_g.source,parts[pid].weight_g.source);
+    assert.notEqual(frame.catalog_review.weight_g.source,parts[other].weight_g.source);
+    assert.ok(frame.catalog_references.includes(parts[pid].identifiers.listing));
+    for (const mismatch of [{manufacturer:'Other'},{name:parts[other].name},
+      {link:parts[other].listing},{schema_data:{weight_g:65}}]) {
+      const [unverified] = staged(input(pid,{manufacturer,...mismatch}));
+      assert.equal(unverified.catalog_review,undefined);
+      assert.equal(values.weight(unverified),null);
+    }
+  }
+});
