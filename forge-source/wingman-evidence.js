@@ -174,14 +174,30 @@ ${context}`;
     return {prompt,sources};
   }
 
-  function citations(text, sources) {
+  function formatAnswer(text, sources) {
+    if (!sources.length) return {text,citations:[]};
     const refs = new Set();
-    for (const match of text.matchAll(/\[(S\d+(?:[,;\s]+S\d+)*)\]/gi)) {
-      for (const ref of match[1].toUpperCase().match(/S\d+/g)) refs.add(ref);
-    }
-    return sources.filter(s=>refs.has(s.ref));
+    const allowed = new Set(sources.map(s=>s.ref));
+    // Some models use full-width brackets, source labels or nonbreaking hyphens.
+    // Normalize only source markers we can resolve and identifiers copied from evidence.
+    const markers = /[\[【［(]\s*(?:sources?\s*:?\s*)?(S\d+(?:[,;\s]+S\d+)*)\s*[\]】］)]/gi;
+    text = text.replace(markers, (original, group) => {
+      const ids = group.toUpperCase().match(/S\d+/g);
+      const valid = ids.filter(id=>allowed.has(id));
+      if (!valid.length) return original;
+      for (const id of valid) refs.add(id);
+      return valid.map(id=>'['+id+']').join(' ');
+    });
+    const originals = new Set(sources.flatMap(s=>[s.id,s.date,s.edition]).filter(Boolean));
+    text = text.replace(/[a-z0-9]+(?:[‐‑‒–—−-][a-z0-9]+)+/gi, word => {
+      const plain = word.replace(/[‐‑‒–—−]/g,'-');
+      return originals.has(plain) ? plain : word;
+    });
+    const citations = sources.filter(s=>refs.has(s.ref) || (s.url && text.includes(s.url)) ||
+      (s.kind === 'Flag' && s.id && text.includes(s.id)));
+    return {text,citations};
   }
 
-  return {create,index,select,pack,citations,relevant};
+  return {create,index,select,pack,formatAnswer,relevant};
 })();
 if (typeof module !== 'undefined') module.exports = WingmanEvidence;
