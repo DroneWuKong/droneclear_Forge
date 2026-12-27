@@ -21,7 +21,7 @@ test('workerd and real asset binding preserve an oversized research corpus and i
     if(!process.env.RESEARCH_INDEX_BUILD) {
       // Normal CI proves the same path with a complete >25 MiB index; release
       // rehearsal supplies the exact built immutable upstream corpus instead.
-      const rows=Array.from({length:16000},(_,i)=>({aid:String(i),title:'Shahed evidence '+i,
+      const rows=Array.from({length:23000},(_,i)=>({aid:String(i),title:'Shahed evidence '+i,
         summary:'Evidence for component supply and manufacturing. '.repeat(25),url:'https://source.test/'+i}));
       fs.writeFileSync(path.join(inputDir,'intel_articles.json'),JSON.stringify(rows));
       builder.writeResearchIndex(builder.buildResearchIndex(inputDir),path.join(inputDir,'research_index.json'));
@@ -29,7 +29,13 @@ test('workerd and real asset binding preserve an oversized research corpus and i
     }
     const metadata=JSON.parse(fs.readFileSync(path.join(inputDir,'research_index.metadata.json')));
     const compressed=fs.readFileSync(path.join(inputDir,'research_index.json.gzip'));
-    const raw=gunzipSync(compressed), index=JSON.parse(raw);
+    const raw=gunzipSync(compressed), wire=JSON.parse(raw);
+    const index=ask.expandResearch(wire);
+    if (!process.env.RESEARCH_INDEX_BUILD) {
+      assert.ok(Buffer.byteLength(JSON.stringify(index))>builder.RESEARCH_LIMITS.decoded);
+      assert.ok(raw.length<=builder.RESEARCH_LIMITS.decoded);
+      assert.ok(wire.layout);
+    }
     assert.ok(raw.length>25*1024*1024);
     assert.ok(compressed.length<=25*1024*1024);
     assert.equal(raw.length,metadata.uncompressed_bytes);
