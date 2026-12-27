@@ -36,6 +36,7 @@ function harness(rows = [flag()]) {
     openDetailModal(title){element('flag-modal-title').textContent=title;},
   };
   vm.createContext(context);
+  vm.runInContext(fn("flagSeverity"), context);
   return {context,element,run(code){vm.runInContext(code,context);}};
 }
 

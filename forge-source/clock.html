@@ -28,7 +28,7 @@ body {
   font-family: 'IBM Plex Sans', sans-serif;
   min-height: 100vh;
   overflow-x: hidden;
-  touch-action: pan-y;
+  touch-action: auto;
   padding: 0;
   overflow-x: hidden;
 }
@@ -623,6 +623,16 @@ body {
   .modal,.pred-modal,.flag-detail,[class*="-modal"]{width:calc(100vw - 24px)!important;max-width:calc(100vw - 24px)!important}
   .an-grid-2,.an-grid-3{grid-template-columns:1fr!important}
 }
+@media(max-width:640px){
+  #main-content,.main,.rolling-panel,.rolling-track,.main>*{min-width:0;max-width:100%;overflow-wrap:anywhere}
+  .rolling-track{touch-action:auto}
+  .history-panel{padding-inline:14px}
+  .history-chart{overflow-x:auto;overflow-y:hidden;height:96px;padding:8px 6px 24px}
+  .hbar-col{min-width:30px}
+  .pred-card{grid-template-columns:auto minmax(0,1fr) auto}
+  .main{grid-template-columns:minmax(0,1fr)}
+  .rolling-panel{padding-inline:14px}
+}
 </style>
 </head>
 <body><h1 style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0">UAS Ecosystem Clock — PIE Intelligence</h1>
@@ -700,7 +710,7 @@ body {
 <!-- History trend -->
 <div class="history-panel">
   <div class="section-label">Flag History · Latest 14 Observations</div>
-  <div class="history-chart" id="history-chart"></div>
+  <div class="history-chart" id="history-chart" tabindex="0" role="region" aria-label="Daily flag counts"></div>
   <div class="history-legend">
     <div class="hl-item"><div class="hl-dot" style="background:var(--red)"></div> Critical</div>
     <div class="hl-item"><div class="hl-dot" style="background:var(--amber)"></div> Other active</div>
@@ -921,6 +931,13 @@ function renderClock() {
 }
 
 // ── RENDER TABS ───────────────────────────────────────────────────────────────
+function predictionEvidence(p) {
+  const date = Date.parse(p.evidence_date);
+  const age = Math.floor((Date.now() - date) / 86400000);
+  return (Number.isFinite(date) && age >= 0 ? 'Evidence cutoff ' + age + 'd ago' : 'Evidence age unknown')
+    + ' · ' + p.review_status + ' · Updated ' + String(p.updated_at).slice(0,10);
+}
+
 function renderPredictions() {
   const el = document.getElementById('tab-predictions');
   if (!DATA.predictions.length) {
@@ -932,6 +949,7 @@ function renderPredictions() {
       <span class="pred-impact ${esc(p.impact)}">${esc(p.impact.toUpperCase())}</span>
       <div>
         <div class="pred-text">${esc(p.event)}</div>
+        <div class="pred-meta">${esc(predictionEvidence(p))}</div>
         <div class="pred-meta">${esc(p.timeframe)} · ${esc(p.drivers[0])}</div>
       </div>
       <div class="pred-prob ${p.probability >= 0.75 ? 'hi' : ''}">${Math.round(p.probability * 100)}%</div>
@@ -988,6 +1006,7 @@ function renderRolling() {
       <div class="rc-prob">${Math.round(p.probability * 100)}%</div>
       <div class="rc-impact">${esc(p.impact)} · ${esc(p.timeframe)}</div>
       <div class="rc-text">${esc(p.event)}</div>
+      <div class="rc-meta">${esc(predictionEvidence(p))}</div>
       <div class="rc-meta">${esc(p.drivers[0])}</div>
       <div class="rc-bar"><div class="rc-bar-fill" style="width:${p.probability * 100}%"></div></div>
     </div>

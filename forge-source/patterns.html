@@ -476,8 +476,8 @@ a.brief-source-chip:hover{color:var(--text-s);border-color:var(--border-hi)}
     </div>
 
     <!-- Enter new token or access code -->
-    <p style="font-size:11px;color:#6b6358;line-height:1.5;margin-bottom:10px">Paste a JWT token or enter an access code:</p>
-    <input id="token-input-field" type="text" placeholder="XXXX-XXXX-XXXX or paste JWT" style="width:100%;background:#0c0c0a;border:1px solid #3e3e34;border-radius:6px;padding:10px 12px;font:400 12px monospace;color:#f5f0e8;box-sizing:border-box;outline:none;touch-action:manipulation;-webkit-appearance:none;"/>
+    <p style="font-size:11px;color:#6b6358;line-height:1.5;margin-bottom:10px">Paste a token:</p>
+    <input id="token-input-field" type="text" placeholder="Paste token" style="width:100%;background:#0c0c0a;border:1px solid #3e3e34;border-radius:6px;padding:10px 12px;font:400 12px monospace;color:#f5f0e8;box-sizing:border-box;outline:none;touch-action:manipulation;-webkit-appearance:none;"/>
     <div style="display:flex;gap:8px;margin-top:10px;">
       <button onclick="applyToken()" style="flex:1;padding:10px;background:#22c55e;color:#0c0c0a;border:none;border-radius:6px;font:700 12px monospace;cursor:pointer">Apply →</button>
       <button onclick="clearToken()" style="padding:10px 14px;background:none;border:1px solid #3e3e34;color:#6b6358;border-radius:6px;font:600 11px monospace;cursor:pointer">Clear</button>
@@ -1571,9 +1571,8 @@ let selectedFlag = null;
 let _flagScrollY = 0;
 
 async function loadPipelineHealthDocument() {
-  const token = localStorage.getItem('forge_token') || localStorage.getItem('wingman_sub_token') || '';
   const candidates = [
-    '/api/data?type=miner_health&token=' + encodeURIComponent(token),
+    '/api/data?type=miner_health',
     '/static/miner_health.json?ts=' + Date.now()
   ];
   const errors = [];
@@ -1606,7 +1605,7 @@ async function loadData() {
   }).catch(()=>{});
 
   // Load entity graph + miner health + procurement (fire-and-forget)
-  fetch('/api/data?type=entity_graph&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.json()).then(d=>{
+  fetch('/api/data?type=entity_graph').then(r=>r.json()).then(d=>{
     const _d = d.summary_only ? null : (d.data||d);
     if(_d && _d.entities) { ENTITY_GRAPH = _d.entities; }
   }).catch(()=>{});
@@ -1619,7 +1618,7 @@ async function loadData() {
       renderHistory();
     }
   }).catch(()=>renderPipelineHealth(null, 'unavailable'));
-  fetch('/api/data?type=miner_registry&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.json()).then(d=>{
+  fetch('/api/data?type=miner_registry').then(r=>r.json()).then(d=>{
     const reg = d.summary_only ? null : (d.data||d);
     if(reg) {
       window._minerRegistry = reg;
@@ -1655,7 +1654,7 @@ async function loadData() {
 
   try {
     const [fRes, pRes, dRes, cRes, oRes] = await Promise.all([
-      fetch('/api/data?type=flags&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.json()).then(d=>{
+      fetch('/api/data?type=flags').then(r=>r.json()).then(d=>{
         if(d.summary_only){ return null; }
         const flags = d.data||d;
         // If no usable data, fall through to static fallback
@@ -1672,22 +1671,22 @@ async function loadData() {
                   :fetch('/static/pie_flags.json').then(r=>r.ok?r.json():[]).catch(()=>[]))
           .catch(()=>[]);
       }),
-      fetch('/api/data?type=pie_predictions&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.json()).then(d=>{
+      fetch('/api/data?type=pie_predictions').then(r=>r.json()).then(d=>{
         if(d.summary_only || d.error){ return []; }
         return d.data||d;
       }),
       // Day-over-day movement from the flag-state ledger (pie_flag_state.py).
       // Drives the "What changed / since your last visit" block + card badges.
       // Tolerant of absence — older deploys without the KV key just get null.
-      fetch('/api/data?type=pie_delta&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.ok?r.json():null).then(d=>{
+      fetch('/api/data?type=pie_delta').then(r=>r.ok?r.json():null).then(d=>{
         if(!d || d.summary_only || d.error) return null;
         return d.data||d;
       }).catch(()=>null),
       // Forecast track record (calibration + resolved outcomes) — Tier 3 trust surface.
-      fetch('/api/data?type=calibration_scores&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.ok?r.json():null).then(d=>{
+      fetch('/api/data?type=calibration_scores').then(r=>r.ok?r.json():null).then(d=>{
         if(!d || d.summary_only || d.error) return null; return d.data||d;
       }).catch(()=>null),
-      fetch('/api/data?type=prediction_outcomes&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'')).then(r=>r.ok?r.json():null).then(d=>{
+      fetch('/api/data?type=prediction_outcomes').then(r=>r.ok?r.json():null).then(d=>{
         if(!d || d.summary_only || d.error) return null; return d.data||d;
       }).catch(()=>null),
     ]);
@@ -1700,7 +1699,7 @@ async function loadData() {
     let archived = [];
     if (!Array.isArray(pRes) || !pRes.length) {
       try {
-        const response = await fetch('/api/data?type=predictions_best&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||''));
+        const response = await fetch('/api/data?type=predictions_best');
         if (response.ok) {
           const body = await response.json();
           archived = body.summary_only ? [] : (body.data || body);
@@ -2180,9 +2179,8 @@ async function loadBriefPanel(){
   try{
     let b=null;
     // Try forge-data API — returns {data:...,_free_tier:true} for free, {data:...} for paid
-    const tok = localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'';
     try {
-      const r = await fetch('/api/data?type=pie_brief&token='+encodeURIComponent(tok));
+      const r = await fetch('/api/data?type=pie_brief');
       if (r.ok) {
         const d = await r.json();
         if (d.summary_only) {
@@ -2290,9 +2288,8 @@ function loadDataSources() {
   _dataSourcesLoaded = true;
   const grid = document.getElementById('datasources-grid');
   if (!grid) return;
-  const tok = encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'');
   Promise.all(P11_DATASETS.map(ds =>
-    fetch('/api/data?type='+ds.key+'&token='+tok)
+    fetch('/api/data?type='+encodeURIComponent(ds.key))
       .then(r=>r.ok?r.json():null)
       .then(d=>({ds, data: d && !d.error ? (d.data||d) : null}))
       .catch(()=>({ds, data:null}))
@@ -2361,13 +2358,17 @@ function toggleFilterSection(header) {
 }
 
 // ── Severity filters (hide-toggle: all start ON, click to hide) ──
+function flagSeverity(f) {
+  return f.severity || FLAG_META[f.flag_type]?.sev || 'info';
+}
+
 function renderFilters() {
   // Severity row
   const c = document.getElementById("severity-filters");
   const sevs = ["critical","warning","info","prediction","high"];
   const sevLabels = {critical:"Critical",warning:"Warning",info:"Info",prediction:"Hypothesis",high:"High"};
   c.innerHTML = sevs.map(s => {
-    const count = FLAGS.filter(f => f.severity === s || (FLAG_META[f.flag_type]||{}).sev === s).length;
+    const count = FLAGS.filter(f => flagSeverity(f) === s).length;
     if (count === 0) return "";
     const hidden = hiddenSeverities.has(s);
     return `<button type="button" class="filter-btn ${hidden?"hidden-filter":"active"}" data-sev="${s}" title="${hidden?'Show':'Hide'} ${s}">${hidden?"⊘ ":""}${sevLabels[s]||s} (${count})</button>`;
@@ -2510,7 +2511,7 @@ function getGroupMeta(key, flags) {
   
   const sevCounts = {critical:0, warning:0, info:0, high:0};
   flags.forEach(f => {
-    const sev = f.severity || (FLAG_META[f.flag_type]||{}).sev || 'info';
+    const sev = flagSeverity(f);
     if (sevCounts[sev] !== undefined) sevCounts[sev]++;
   });
   
@@ -2527,7 +2528,7 @@ function renderFlags() {
 
   // Severity filter (hide-based)
   if (hiddenSeverities.size > 0) flags = flags.filter(f => {
-    const sev = f.severity || (FLAG_META[f.flag_type]||{}).sev || '';
+    const sev = flagSeverity(f);
     return !hiddenSeverities.has(sev);
   });
 
@@ -2609,8 +2610,8 @@ function renderFlags() {
       const aPri = groupTypePriority(ga);
       const bPri = groupTypePriority(gb);
       if (aPri !== bPri) return aPri - bPri; // lower priority number = higher in list
-      const aCrit = ga.filter(f => (f.severity || (FLAG_META[f.flag_type]||{}).sev) === 'critical').length;
-      const bCrit = gb.filter(f => (f.severity || (FLAG_META[f.flag_type]||{}).sev) === 'critical').length;
+      const aCrit = ga.filter(f => flagSeverity(f) === 'critical').length;
+      const bCrit = gb.filter(f => flagSeverity(f) === 'critical').length;
       if (aCrit !== bCrit) return bCrit - aCrit;
       return gb.length - ga.length;
     });
@@ -2642,7 +2643,7 @@ function renderFlags() {
           <div style="padding:0 10px 10px;display:flex;flex-direction:column;gap:3px">
             ${gFlags.map(f => {
               const m = FLAG_META[f.flag_type] || {label:"Intel",badge:"badge-amber",sev:f.severity||"info",icon:"?"};
-              const sev = f.severity || m.sev;
+              const sev = flagSeverity(f);
               const sc = sev === 'critical' ? 'var(--red)' : sev === 'high' ? 'var(--orange)' : sev === 'warning' ? 'var(--warning)' : 'var(--cyan)';
               return `<div class="flag-card" data-id="${esc(f.id)}" style="border-left:2px solid ${sc}">
                 <span class="sev sev-${esc(sev)}"></span>
@@ -3265,13 +3266,12 @@ let _historyRange   = 7;     // days to show
 async function loadHistoryData() {
   if (_historyData) return;
   try {
-    const tok = encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||'');
     const [trendsRes, predRes] = await Promise.all([
-      fetch('/api/data?type=pie_trends&token='+tok)
+      fetch('/api/data?type=pie_trends')
         .then(r=>{ if(!r.ok) throw new Error('pie_trends '+r.status); return r.json(); })
         .then(d=>d.summary_only?null:(d.data||d))
         .catch(()=>fetch('/pie_trends.json').then(r=>r.ok?r.json():null).catch(()=>null)),
-      fetch('/api/data?type=predictions_archive&token='+tok).then(r=>r.json()).then(d=>d.summary_only?[]:(d.data||d)).catch(()=>[]),
+      fetch('/api/data?type=predictions_archive').then(r=>r.json()).then(d=>d.summary_only?[]:(d.data||d)).catch(()=>[]),
     ]);
     _trendsData  = trendsRes;
     _predArchive = predRes || [];
@@ -5543,7 +5543,7 @@ async function loadWeeklyBrief() {
   try {
     let w = null;
     try {
-      const r = await fetch('/api/data?type=pie_weekly&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||''));
+      const r = await fetch('/api/data?type=pie_weekly');
       const d = await r.json();
       if (!d.summary_only) w = d.data||d;
     } catch(e) {}
@@ -6355,7 +6355,7 @@ function renderProcurement() {
     window._AWARDS_LOAD_ERROR = false;
     el.innerHTML = '<div style="color:var(--text-d);font-size:12px;padding:40px;text-align:center">Loading award records…</div>';
     Promise.all([
-      fetch('/api/data?type=federal_awards&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||''))
+      fetch('/api/data?type=federal_awards')
         .then(r=>{if(!r.ok)throw new Error('Award data unavailable');return r.json();}).then(raw=>{ const d=raw.summary_only?null:(raw.data||raw); const rows=d&&(d.awards||d); if(!Array.isArray(rows))throw new Error('Award records unavailable'); return rows; }).catch(()=>{window._AWARDS_LOAD_ERROR=true;return [];}),
       fetch('/api/data?type=sam_watchlist')
         .then(r=>r.json()).then(raw=>{ const d=raw.data||raw; return (d&&d.notices)||[]; }).catch(()=>[]),
@@ -6776,7 +6776,7 @@ const EXPLORER_DATASETS = {
     label: 'Articles',
     loader: async () => {
       if (window._explorerArticlesCache) return window._explorerArticlesCache;
-      const r = await fetch('/api/data?type=intel_articles&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||''));
+      const r = await fetch('/api/data?type=intel_articles');
       const raw = await r.json();
       const d = raw.summary_only ? [] : (raw.data||raw);
       window._explorerArticlesCache = d;
@@ -6788,7 +6788,7 @@ const EXPLORER_DATASETS = {
     label: 'Companies',
     loader: async () => {
       if (window._explorerCompaniesCache) return window._explorerCompaniesCache;
-      const r = await fetch('/api/data?type=intel_companies&token='+encodeURIComponent(localStorage.getItem('forge_token')||localStorage.getItem('wingman_sub_token')||''));
+      const r = await fetch('/api/data?type=intel_companies');
       const raw = await r.json();
       const d = raw.summary_only ? [] : (raw.data||raw);
       window._explorerCompaniesCache = d;
@@ -7016,7 +7016,7 @@ function getExportFlags() {
   var flags = Array.isArray(FLAGS) ? FLAGS.slice() : [];
   try {
     if (hiddenSeverities.size > 0) flags = flags.filter(function(f) {
-      var sev = f.severity || (FLAG_META[f.flag_type]||{}).sev || '';
+      var sev = flagSeverity(f);
       return !hiddenSeverities.has(sev);
     });
     if (hiddenTypes.size > 0) flags = flags.filter(function(f) { return !hiddenTypes.has(f.flag_type) && !hiddenTypes.has(f.category); });
@@ -7059,7 +7059,7 @@ function exportFlagsCSV() {
       q(f.id),
       q((f.timestamp||'').slice(0,19).replace('T',' ')),
       q(f.flag_type),
-      q(f.severity || (FLAG_META[f.flag_type]||{}).sev || ''),
+      q(flagSeverity(f)),
       q(PatternsFlagEvidence.legacyScore(f)),
       q(f.title),
       q(f.entity),
@@ -7917,21 +7917,11 @@ function copyCurrentToken() {
 async function applyToken() {
   var val = (document.getElementById('token-input-field').value || '').trim();
   var msg = document.getElementById('token-apply-msg');
-  if (!val) { msg.textContent = 'Paste a token or access code first.'; msg.style.color='var(--warning)'; return; }
+  if (!val) { msg.textContent = 'Paste a token first.'; msg.style.color='var(--warning)'; return; }
 
-  // Access code pattern: XXXX-XXXX-XXXX
+  // Public dataset reads do not support an access-code exchange.
   if (/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(val)) {
-    msg.textContent = 'Verifying access code...'; msg.style.color='#6b6358';
-    try {
-      var r = await fetch('/api/data?access_code=' + encodeURIComponent(val));
-      var d = await r.json();
-      if (d.token) {
-        localStorage.setItem('forge_token', d.token);
-        localStorage.setItem('wingman_sub_token', d.token);
-        msg.textContent = '✓ Access granted — ' + d.tier + ' tier. Reloading...'; msg.style.color='#22c55e';
-        setTimeout(() => location.reload(), 1200);
-      } else { msg.textContent = d.error || 'Invalid code.'; msg.style.color='var(--red)'; }
-    } catch(e) { msg.textContent = 'Error: ' + e.message; msg.style.color='var(--red)'; }
+    msg.textContent = 'Access codes are no longer accepted here. Public datasets are available without a code.';
     return;
   }
 

@@ -12,7 +12,7 @@ test('live mixed-schema predictions replace embedded April demo rows', () => {
     { event: 'old demo', impact: 'critical', probability: 0.99, last_updated: '2026-04-13' },
     { event: 'current signal', impact: 'Long-form consequence text', probability: 0.9, last_updated: '2026-09-18' },
   ];
-  const projected = data.selectPredictions(rows);
+  const projected = data.selectPredictions(rows, 12, Date.parse('2026-09-19T00:00Z'));
   assert.equal(projected[0].event, 'current signal');
   assert.equal(projected[0].impact, 'critical');
 });
@@ -49,4 +49,13 @@ test('clock first render is not blocked by supporting datasets', () => {
   assert.ok(init.indexOf('renderClock();') < init.indexOf('loadSupportingData();'));
   assert.match(page, /Promise\.allSettled\(\[predictionTask, flagTask, trendTask\]\)/);
   assert.doesNotMatch(page, /const \[predictions, flags, trends\] = await Promise\.all/);
+});
+
+test('a future target cannot revive a stale row or refresh the rest of a mixed batch',()=>{
+  const now=Date.parse('2026-12-26T12:00:00Z');
+  const stale={event:'stale',issued_at:'2024-01-01',target_date:'2028-01-01'};
+  const future={event:'future',last_updated:'2027-01-01'};
+  const fresh={event:'fresh',last_updated:'2026-12-26'};
+  for(const row of [stale,future])assert.equal(data.isFreshDataset('predictions',[row],null,now),false);
+  assert.deepEqual(data.selectPredictions([stale,future,fresh],12,now).map(x=>x.event),['fresh']);
 });

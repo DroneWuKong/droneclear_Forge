@@ -21,7 +21,7 @@ test('conflicting duplicate identities remain unresolved, while exact repeated e
 });
 
 class Element {
-  constructor(){this.innerHTML='';this.textContent='';this.value='';this.dataset={};this.events={};this.nodes={};this.attrs={};this.children=[];}
+  constructor(){this.isConnected=true;this.innerHTML='';this.textContent='';this.value='';this.dataset={};this.events={};this.nodes={};this.attrs={};this.children=[];}
   querySelector(selector){return this.nodes[selector] ||= new Element();}
   querySelectorAll(selector){if(selector==='[data-id]')return [...this.innerHTML.matchAll(/data-id="([^"]+)"/g)].map(match=>{const node=new Element();node.dataset.id=match[1];return node;});return [];}
   addEventListener(name,callback){this.events[name]=callback;}
@@ -121,4 +121,47 @@ test('an older successful load cannot overwrite a newer query or clear its busy 
 });
 test('daily user-facing labels are valid text rather than double-decoded UTF-8',()=>{
   assert.doesNotMatch(uiSource,/\u00e2\u2020|\u00c2\u00b7|\u00e2\u20ac/);
+});
+
+test('list disclosure and exact evidence cannot silently export a partial set',()=>{
+  const rows=[flag('full',{evidence:Array.from({length:138},(_,i)=>({url:'https://example.org/'+i}))})];
+  const list=projectDaily(rows,new URLSearchParams(),now);
+  assert.equal(list.items[0].sources.length,16);
+  assert.equal(list.items[0].source_count,138);
+  assert.throws(()=>buildDailyEvidencePacket(list,'full',{q:''}),/Full evidence/);
+  const exact=projectDaily(rows,new URLSearchParams('record=full'),now);
+  assert.equal(buildDailyEvidencePacket(exact,'full',{q:''}).record.sources.length,138);
+});
+
+test('back from a linked record restores topic, state and page',async()=>{
+  const page=harness('https://uas-patterns.com/patterns-home/?q=supply&state=new&offset=10#daily=a');
+  await settle();
+  await page.root.querySelector('[data-evidence]').querySelector('[data-back-to-list]').click();
+  const url=new URL(page.href);
+  assert.equal(url.hash,'');
+  assert.equal(url.searchParams.get('offset'),'10');
+  const params=new URL(page.requests.at(-1),url).searchParams;
+  assert.deepEqual([params.get('q'),params.get('state'),params.get('offset')],['supply','new','10']);
+});
+
+test('expanded citations require the same published snapshot and evidence identity',async()=>{
+  for(const mode of ['match','changed revision','changed evidence','unavailable']){
+    const rows=[flag('full',{evidence_fingerprint:'original',evidence:Array.from({length:42},(_,i)=>({url:'https://example.org/'+i}))})];
+    const page=harness(undefined,async url=>{
+      const params=new URL(url,'https://uas-patterns.com').searchParams;
+      const exact=params.has('record');
+      const data=projectDaily(rows,params,now);
+      data.publication={artifact_sha256:(exact&&mode==='changed revision'?'b':'a').repeat(64)};
+      if(exact&&mode==='changed evidence')data.items[0].fingerprint='other';
+      return {ok:!(exact&&mode==='unavailable'),json:async()=>({data})};
+    });
+    await settle();
+    const panel=page.root.querySelector('[data-evidence]');
+    assert.equal(page.requests.length,2);
+    assert.equal(panel.querySelector('[data-export]').disabled,mode!=='match',mode);
+    if(mode==='match'){
+      panel.querySelector('[data-export]').click();
+      assert.equal(JSON.parse(await page.blobs[0].text()).record.sources.length,42);
+    } else assert.match(panel.querySelector('[data-source-count]').textContent,/16 of 42/);
+  }
 });

@@ -20,7 +20,7 @@
     if (data && !Array.isArray(data)) return validDate(data.generated || data.generated_at || data.as_of);
     const fields = type === 'flags'
       ? ['last_verified_at', 'changed_at', 'last_seen']
-      : ['last_updated', 'issued_at', 'evidence_cutoff', 'target_date'];
+      : ['last_updated', 'issued_at', 'evidence_cutoff'];
     return Math.max(0, ...(Array.isArray(data) ? data : []).flatMap(row =>
       fields.map(field => validDate(row && row[field]))));
   }
@@ -28,7 +28,7 @@
   function isFreshDataset(type, data, freshness, now = Date.now(), maxAgeDays = 8) {
     if (!data || (Array.isArray(data) && !data.length)) return false;
     const generated = newestTimestamp(type, data, freshness);
-    return generated > 0 && now - generated <= maxAgeDays * DAY_MS;
+    return generated > 0 && generated <= now + 300000 && now - generated <= maxAgeDays * DAY_MS;
   }
 
   function predictionSeverity(row) {
@@ -41,9 +41,10 @@
     return 'low';
   }
 
-  function selectPredictions(rows, limit = 12) {
+  function selectPredictions(rows, limit = 12, now = Date.now()) {
     return (Array.isArray(rows) ? rows : [])
-      .filter(row => row && row.event && row.resolved !== true)
+      .filter(row => row && row.event && row.resolved !== true &&
+        isFreshDataset('predictions', [row], null, now))
       .map(row => ({
         event: String(row.event),
         probability: Math.max(0, Math.min(1, Number(row.probability) || 0)),
@@ -52,6 +53,8 @@
         drivers: Array.isArray(row.drivers) && row.drivers.length
           ? row.drivers.map(String)
           : [String(row.evidence_basis || row.probability_basis || 'Current PIE evidence')],
+        review_status: String(row.review_status || row.claim_review_status || 'unreviewed'),
+        evidence_date: row.evidence_cutoff || row.issued_at || '',
         updated_at: row.last_updated || row.issued_at || row.evidence_cutoff || '',
       }))
       .sort((a, b) => validDate(b.updated_at) - validDate(a.updated_at) || b.probability - a.probability)

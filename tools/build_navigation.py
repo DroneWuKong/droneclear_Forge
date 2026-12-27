@@ -4,6 +4,7 @@ import json
 import re
 
 RESEARCH = set('patterns-home priorities ask-pie evidence-lab intel/feed intel intel-commercial intel-dfr industry tracker grants timeline patterns brief clock entity-graph adversary-bom mirroring actors ttps evasion market-lens forecast-accountability pie-trends pie-search brief-archive lexicon'.split())
+PATTERNS_ROUTES = (RESEARCH - {'grants'}) | {'data-status', 'miner-health', 'intel-health', 'api-docs', 'analytics', 'ddg'}
 HELP = set('support donate terms privacy contribute analytics data-status miner-health intel-health api-docs verify audit-doctrine contribute-doctrine'.split())
 LEARN = set('guides academy start software-library troubleshoot'.split())
 ALIASES = {'forge', 'hub', 'intel', 'tools-home'}
@@ -45,7 +46,7 @@ def write_directory(pages, source, output):
         title=re.sub(r'\s*[—|·]\s*(?:Forge|UAS.*|Patterns|P\.I\.E).*$', '', title).strip()
         title=re.sub(r'^(?:Forge|UAS Patterns)\s*[—|·]\s*', '', title).strip()
         area='Research' if route in RESEARCH else 'Help' if route in HELP else 'Learn' if route in LEARN or route.endswith('-guide') else 'Build'
-        origin='https://uas-patterns.com' if area=='Research' or route in {'miner-health','intel-health','data-status'} else 'https://uas-forge.com'
+        origin='https://uas-patterns.com' if route in PATTERNS_ROUTES else 'https://uas-forge.com'
         entries.append({'title':LABELS.get(route,title),'description':DESCRIPTIONS.get(route, ''),'area':area,'url':origin+'/'+route+'/' if route else origin+'/'})
     for row in entries:
         if row['url'] == 'https://uas-forge.com/suppliers/':

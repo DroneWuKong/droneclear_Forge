@@ -36,16 +36,17 @@ export function projectDaily(input, params = new URLSearchParams(), now = Date.n
     const repeated = seen.has(key);
     if (!repeated) { seen.add(key); counts[kind]++; }
     if (repeated && String(f.id) !== requestedRecord) continue;
-    const sources = (Array.isArray(f.evidence) ? f.evidence : Array.isArray(f.sources) ? f.sources : []).map(s => ({
+    const evidence = Array.isArray(f.evidence) ? f.evidence : Array.isArray(f.sources) ? f.sources : [];
+    const sources = (requestedRecord ? evidence : evidence.slice(0, 16)).map(s => ({
       name: text(s?.name || s?.id, 150), url: safeURL(s?.url),
       published_at: evidenceDate(s?.source_published_at || s?.published_at || s?.pub_date),
       citation_status: text(s?.citation_status, 40) || (safeURL(s?.url) ? 'linked_unreviewed' : 'missing')
-    })).slice(0, 16);
+    }));
     const row = {id: String(f.id), title: text(f.title, 220), detail: text(f.detail || f.summary),
       entity: text(f.entity || f.manufacturer, 150), component_id: text(f.component_id, 120), platform_id: text(f.platform_id, 120),
       severity: text(f.severity, 24), change_kind: kind, change_reason: text(f.change_reason, 220) || 'Comparison baseline not yet available',
       changed_at: text(f.changed_at, 60), source_published_at: evidenceDate(f.source_published_at),
-      source_date_basis: text(f.source_published_at_basis, 60), sources,
+      source_date_basis: text(f.source_published_at_basis, 60), sources, source_count: evidence.length,
       implication: text(f.implication || f.impact, 700), review_status: text(f.claim_review_status, 30) || 'unreviewed',
       lens: 'Research context',
       record_url: `/patterns/#flag=${encodeURIComponent(f.id)}`,
@@ -60,7 +61,7 @@ export function projectDaily(input, params = new URLSearchParams(), now = Date.n
     const currentEvidence=Number.isFinite(sourceAge) && sourceAge>=-300000 && sourceAge<=90*86400000;
     const historical=Number.isFinite(sourceAge) && sourceAge>365*86400000;
     const linked=row.sources.some(s=>s.url);
-    row.lens=historical ? 'Historical context' : procurement ? uasRelevant && currentEvidence && linked ? 'Opportunity lead · verify terms' : 'Procurement context' : uasRelevant ? 'UAS research lead' : 'Research context';
+    row.lens=f.signal_kind === 'reporting_context' ? 'Reporting context' : historical ? 'Historical context' : procurement ? uasRelevant && currentEvidence && linked ? 'Opportunity lead · verify terms' : 'Procurement context' : uasRelevant ? 'UAS research lead' : 'Research context';
     row.rank = WEIGHTS[kind]*100 + (uasRelevant ? 50 : 0) + (linked ? 20 : 0) + (currentEvidence ? 15 : 0) - (historical ? 30 : 0) + ({critical: 10, warning: 6, high: 6, info: 1}[f.severity] || 0);
     row.rank_reason = `${kind} · ${uasRelevant ? 'UAS relevance' : 'broader context'} · ${linked ? 'citation attached' : 'citation missing'} · ${historical ? 'historical source' : currentEvidence ? 'source within 90 days' : 'source recency unconfirmed'}`;
     records.push(row);
@@ -79,6 +80,9 @@ export function projectDaily(input, params = new URLSearchParams(), now = Date.n
 export function buildDailyEvidencePacket(collection, recordId, filters, exportedAt = new Date().toISOString()) {
   const records = collection?.items?.filter(row => row.id === recordId) || [];
   if (records.length !== 1) throw new Error('The exact record is missing or ambiguous in this collection.');
+  if (records[0].source_count > records[0].sources.length) {
+    throw new Error('Full evidence is required before export.');
+  }
   // The selected record, filters and provenance all come from the same displayed
   // collection. Never fetch a newer manifest while exporting an older record.
   return JSON.parse(JSON.stringify({
