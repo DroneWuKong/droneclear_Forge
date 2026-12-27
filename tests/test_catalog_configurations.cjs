@@ -133,7 +133,7 @@ test('radio profiles distinguish registry hardware, integrated radios and direct
     if (['generic','integrated','directory'].includes(h.kind)) assert.equal(values.weight(p),null);
   }
   assert.equal(registry.filter(p=>p.catalog_hardware.kind==='generic').length,35);
-  assert.equal(registry.filter(p=>p.catalog_hardware.kind==='integrated').length,16);
+  assert.equal(registry.filter(p=>p.catalog_hardware.kind==='integrated').length,18);
   assert.match(index.get('TX-MAFIA-RADIOMAS-tx16s').catalog_hardware.model,/TX16S MK2/);
   assert.equal(index.get('RX-MAFIA-RADIOMAS-br3').weight_g,5.5);
   const ep = index.get('RX-MAFIA-HAPPYMOD-ep');
@@ -490,7 +490,7 @@ test('the onboard receiver follows its measured board or selected connector opti
 
 test('included handset targets require the matched radio and leave an absent handset unweighed', () => {
   const ids = Object.keys(parts).filter(id=>parts[id].scope?.category === 'control_link_tx');
-  assert.equal(ids.length,8);
+  assert.equal(ids.length,10);
   for (const id of ids) {
     const [profile] = staged(input(id));
     assert.equal(profile.catalog_review.weight_g.scope,'included');
@@ -503,6 +503,26 @@ test('included handset targets require the matched radio and leave an absent han
       const [stale] = staged(input(id,drift));
       assert.deepEqual(stale.catalog_conflicts.weight_g,parts[id].weight_g.prior);
       assert.equal(stale.catalog_review?.weight_g,undefined);
+    }
+  }
+});
+
+test('Commando 8 profiles apply only to their installed 900 MHz radio revision', () => {
+  for (const [revision,layout] of [['plain','iFlight 900.json'],['v2','iFlight 900 V2.json']]) {
+    const id = 'TX-MAFIA-IFLIGHT-' + revision;
+    const [radio] = staged(input(id));
+    assert.equal(radio.catalog_hardware.target,'iflight.tx_900.' + revision);
+    assert.equal(radio.catalog_hardware.model,'iFlight Commando 8');
+    assert.equal(radio.layout_file,layout);
+    assert.equal(radio.catalog_review.weight_g.scope,'included');
+    assert.deepEqual(radio.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+    assert.equal(radio.weight_g,null);
+    assert.equal(radio.schema_data.weight_g,null);
+    for (const changed of [{freq_band_raw:'2400'}, {manufacturer:'other'}, {frequency:'2.4 GHz'},
+      {layout_file:revision === 'plain' ? 'iFlight 900 V2.json' : 'iFlight 900.json'}]) {
+      const [other] = staged(input(id,changed));
+      assert.deepEqual(other.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+      assert.equal(other.catalog_hardware,undefined);
     }
   }
 });

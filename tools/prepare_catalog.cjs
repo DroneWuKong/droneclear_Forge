@@ -116,8 +116,19 @@ function matchesScope(p, entry) {
         entry.references.includes(reference) && w.source.startsWith('https://wiki.oxbot.cn/');
       if (!proof) throw Error('Missing host evidence for ' + p.pid);
     }
-    if (category === 'control_link_tx')
-      return p.category === category && entry.hardware.target.includes('.tx_2400.') && !scope.hosts;
+    if (category === 'control_link_tx') {
+      if (p.category !== category || scope.hosts) return false;
+      const {target, model} = entry.hardware;
+      if (target.includes('.tx_2400.')) return true;
+      // Only the two documented Commando 8 revisions are installed 900 MHz radios.
+      const layout = new Map([
+        ['iflight.tx_900.plain', 'iFlight 900.json'],
+        ['iflight.tx_900.v2', 'iFlight 900 V2.json']
+      ]).get(target);
+      return !!layout && p.layout_file === layout && p.freq_band_raw === '900' &&
+        p.manufacturer === 'iFlight' && model === 'iFlight Commando 8' &&
+        w.source === 'https://www.expresslrs.org/quick-start/transmitters/devices/';
+    }
     return category === 'receivers' && p.category === category && entry.hardware.target.includes('.rx_');
   }
   throw Error('Invalid catalog weight scope for ' + p.pid);
