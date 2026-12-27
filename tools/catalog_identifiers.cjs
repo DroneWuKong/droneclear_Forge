@@ -12,7 +12,7 @@ function validGtin(code) {
 // carrier interface cannot be represented by the square-spacing field.
 const corrections = {
   frequency_ghz: [0.868,5.8],
-  gain_dbi: [5.4],
+  gain_dbi: [5,5.4],
   antenna_type: ['directional'],
   hub_type: ['standard'],
   cell_count_min: [null,1,3,4],

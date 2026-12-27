@@ -1800,3 +1800,24 @@ test('Menace RHCP pack counts one of each antenna and excludes the loose adapter
     assert.deepEqual(mismatched.catalog_conflicts.weight_g, [8, 5]);
   }
 });
+
+test('TBS 5G8 RHCP mass and gain match the standard SMA patch in the Fusion pack', () => {
+  const id = 'ANT-1234';
+  const [patch] = staged(input(id));
+  assert.equal(patch.catalog_identifiers.sku, '11770');
+  assert.equal(patch.gain_dbi, 5);
+  assert.equal(values.weight(patch), 12);
+  assert.equal(patch.schema_data.weight_g, 12);
+  assert.deepEqual(patch.catalog_review.weight_g.prior, [25, 1]);
+  assert.match(patch.catalog_review.weight_g.source, /fusion-ant-pack$/);
+  assert.match(patch.catalog_review.weight_g.note, /Excludes the adapter and omni/);
+  for (const drift of [
+    {sku:'OTHER'}, {polarization:'LHCP'}, {image_file:'rp-sma.jpg'}, {antenna_type:'omni'},
+    {schema_data:{weight_g:1,gain_dbi:7}}, {link:'https://example.org/other-connector'}
+  ]) {
+    const [other] = staged(input(id,drift));
+    assert.equal(values.weight(other), null);
+    assert.equal(other.gain_dbi, 9);
+    assert.deepEqual(other.catalog_conflicts.weight_g, [25, 1]);
+  }
+});
