@@ -2111,3 +2111,39 @@ test('WisBlock selections count each PCB once and keep different T-Beam revision
     }
   }
 });
+
+test('Pixhawk 6C aluminum M9N bundles count their three modules once for each 12S SKU', () => {
+  for (const [id,sku,gtin,controller,power,receiver,prior] of [["GPS-1046", "19272", "764613348255", 59.3, 20, 32, [12, 3]], ["GPS-1054", "19274", "764613348279", 59.3, 47.5, 32, [12, 1]]]) {
+    const [kit] = staged(input(id));
+    const grams=controller + power + receiver;
+    assert.equal(values.weight(kit),grams);
+    assert.equal(kit.schema_data.weight_g,grams);
+    assert.equal(kit.catalog_conflicts,undefined);
+    assert.deepEqual(kit.catalog_review.weight_g.prior,prior);
+    assert.equal(kit.catalog_identifiers.sku,sku);
+    assert.equal(kit.catalog_identifiers.gtin,gtin);
+    assert.match(kit.catalog_review.weight_g.note,/M9N.*12S/);
+    assert.match(kit.catalog_review.weight_g.source,/getfpv[.]com/);
+    if (kit.name.includes('PM07')) {
+      const [base,old,revised]=staged(input(id));
+      assert.deepEqual(base.variant_ids,[id+'-PM07-12S',id+'-PM07-14S']);
+      assert.equal(values.weight(old),values.weight(base));
+      assert.equal(values.weight(revised),135.1);
+      assert.match(revised.link,/holybro[.]com/);
+      assert.equal(values.price(revised).amount,null);
+      assert.equal(revised.live_price,undefined);
+      assert.equal(revised.catalog_identifiers,undefined);
+    } else {
+      assert.equal(kit.variant_ids,undefined);
+    }
+    for (const change of [{sku:'different'},{gtin:'000000000000'},{manufacturer:'other'},
+      {gnss_chipset:'M8N'}, {name:kit.name.replace('Aluminum','Plastic')},
+      {description:kit.description.replace('12S','14S')},{image_file:'other'}]) {
+      const [unknown]=staged(input(id,change));
+      assert.equal(values.weight(unknown),null);
+      assert.deepEqual(unknown.catalog_conflicts.weight_g,prior);
+      assert.equal(unknown.catalog_identifiers,undefined);
+      assert.equal(unknown.variant_ids,undefined);
+    }
+  }
+});
