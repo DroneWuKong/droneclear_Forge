@@ -1671,3 +1671,37 @@ test('ROMA F5 mount masses follow the exact spare and exclude the HD antenna mou
   assert.equal(hd.weight_g, null);
   assert.deepEqual(hd.catalog_conflicts.weight_g, parts['FRM-1227'].weight_g.prior);
 });
+
+test('BAYCKRC masses require the exact receiver model and board profile', () => {
+  const checks = [
+    ['RX-MAFIA-BAYCKRC-dual', 'BKR0108', 1.8],
+    ['RX-MAFIA-BAYCKRC-dualc3', 'BKR0109', 1.6],
+    ['RX-MAFIA-BAYCKRC-rrd2', 'BKR0115', 0.6],
+    ['RX-MAFIA-BAYCKRC-pwmc3', 'PR6', 7.1],
+    ['TX-MAFIA-BAYCKRC-dual_as_tx', 'BKR0108', 1.8],
+  ];
+  for (const [pid, model, grams] of checks) {
+    const [board] = staged(input(pid));
+    assert.equal(values.weight(board), grams);
+    assert.equal(board.schema_data.weight_g, grams);
+    assert.ok(board.catalog_hardware.model.includes(model));
+    assert.equal(board.catalog_review.weight_g.source, parts[pid].weight_g.source);
+    assert.ok(board.catalog_references.includes(parts[pid].hardware.reference));
+    assert.deepEqual(board.catalog_review.weight_g.prior, parts[pid].weight_g.prior);
+    assert.equal(board.catalog_conflicts, undefined);
+    for (const key of Object.keys(parts[pid].hardware.expected)) {
+      const [drift] = staged(input(pid, {[key]:'changed'}));
+      assert.equal(values.weight(drift), null, pid + ' ' + key);
+      assert.equal(drift.catalog_hardware, undefined);
+      assert.deepEqual(drift.catalog_conflicts.weight_g, parts[pid].weight_g.prior);
+    }
+  }
+  const [rx, tx, dualPwm] = staged(input(checks[0][0]), input(checks[4][0]), input('RX-MAFIA-BAYCKRC-pwm'));
+  assert.equal(tx.catalog_hardware.kind, 'repurposed');
+  assert.equal(tx.catalog_hardware.alias, rx.pid);
+  assert.equal(rx.catalog_hardware.alias, tx.pid);
+  assert.equal(tx.catalog_hardware.model, rx.catalog_hardware.model);
+  assert.equal(tx.catalog_hardware.official, undefined);
+  assert.match(values.weightNote(tx), /once per physical unit/);
+  assert.equal(values.weight(dualPwm), null);
+});
