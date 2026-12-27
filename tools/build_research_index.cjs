@@ -2,7 +2,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const zlib = require('node:zlib');
-const rows = require('../workers/research-rows.cjs');
 const ask = require('../forge-source/ask-pie-retrieval.js');
 const normal = require('../forge-source/intel-normalization.js');
 
@@ -120,10 +119,7 @@ const RESEARCH_LIMITS = Object.freeze({encoded:25*1024*1024, decoded:64*1024*102
 function writeResearchIndex(index, output, limits = RESEARCH_LIMITS) {
   // Transport the complete existing search representation. No records or fields
   // are removed to fit the platform's per-asset limit.
-  let raw = Buffer.from(JSON.stringify(index));
-  if (raw.length > limits.decoded && Array.isArray(index.records)) {
-    raw = Buffer.from(JSON.stringify(rows.encode(index)));
-  }
+  const raw = Buffer.from(JSON.stringify(index));
   if (raw.length > limits.decoded) throw new Error('Research index exceeds the 64 MiB decoded transport limit');
   const compressed = raw.length > limits.encoded ? zlib.gzipSync(raw, {level:6}) : null;
   if (compressed && compressed.length > limits.encoded) throw new Error('Compressed research index exceeds the Pages asset limit');
