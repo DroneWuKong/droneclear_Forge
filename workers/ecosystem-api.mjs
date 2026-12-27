@@ -133,7 +133,9 @@ function publicRecord(row) {
   return {
     ...JSON.parse(row.contract_json), publicationState: row.publication_state,
     publishedAtMs: row.published_at_ms || null, isCurrent: Boolean(row.is_current),
-    ...(row.is_complete === undefined ? {} : {isComplete:row.is_complete === 1, customerVisible:row.customer_visible === undefined ? row.publication_state === 'PUBLISHED' && row.is_complete === 1 : row.customer_visible === 1}),
+    ...(row.is_complete === undefined ? {} : {isComplete:row.is_complete === 1}),
+    ...(row.customer_visible !== undefined ? {customerVisible:row.customer_visible === 1}
+      : row.is_complete === undefined ? {} : {customerVisible:row.publication_state === 'PUBLISHED' && row.is_complete === 1}),
     ...(row.withdrawn_at_ms ? { withdrawnAtMs: row.withdrawn_at_ms, withdrawalReason: row.withdrawal_reason } : {}),
   };
 }
@@ -180,15 +182,24 @@ async function getPublicProduct(db, productId, revision, url) {
   return row ? response(200, publicRecord(row), { 'Cache-Control': 'public, max-age=60' }) : response(404, { error: 'published product revision not found' });
 }
 
+function offerProductSql(alias) {
+  return `EXISTS (SELECT 1 FROM ecosystem_product_revisions p
+    WHERE p.manufacturer_id = ${alias}.product_manufacturer_id AND p.product_id = ${alias}.product_id
+      AND p.revision = ${alias}.product_revision AND ${customerProductSql('p')})`;
+}
+
+function customerOfferSql(alias) {
+  return `${alias}.publication_state = 'PUBLISHED' AND ${alias}.valid_at_ms <= ? AND ${alias}.valid_until_ms > ?
+    AND ${offerProductSql(alias)}`;
+}
+
 async function listPublicOffers(db, url) {
   const manufacturerId = url.searchParams.get('manufacturer_id');
   const productId = url.searchParams.get('product_id');
   if (!manufacturerId || !productId) return response(400, { error: 'manufacturer_id and product_id are required' });
   const now = Date.now();
-  const result = await db.prepare(`SELECT contract_json FROM ecosystem_supplier_offers
-    WHERE product_manufacturer_id = ? AND product_id = ? AND publication_state = 'PUBLISHED'
-      AND valid_at_ms <= ? AND valid_until_ms > ?
-      AND EXISTS (SELECT 1 FROM ecosystem_product_revisions p WHERE p.manufacturer_id = ecosystem_supplier_offers.product_manufacturer_id AND p.product_id = ecosystem_supplier_offers.product_id AND p.revision = ecosystem_supplier_offers.product_revision AND ${customerProductSql('p')})
+  const result = await db.prepare(`SELECT contract_json FROM ecosystem_supplier_offers offer
+    WHERE product_manufacturer_id = ? AND product_id = ? AND ${customerOfferSql('offer')}
     ORDER BY sponsored, currency, unit_price_minor, offer_id LIMIT 200`).bind(manufacturerId, productId, now, now).all();
   const offers = (result.results || []).map(row => JSON.parse(row.contract_json));
   return response(200, { schemaVersion: 'forge.supplier-offer-catalog.v2', manufacturerId, productId, offers: offers.filter(item => item.sponsored === false), sponsoredOffers: offers.filter(item => item.sponsored === true), authorizesExecution: false }, { 'Cache-Control': 'public, max-age=30' });
@@ -351,7 +362,6 @@ async function assertPublishedProduct(db, manufacturerId, productId, revision) {
 }
 
 async function assertPublishableReferences(db, kind, contract) {
-  if (kind === 'offers') return assertPublishedProduct(db, contract.productManufacturerId, contract.productId, contract.productRevision);
   if (kind !== 'boms') return;
   await assertPublishedProduct(db, contract.manufacturerId, contract.productId, contract.productRevision);
   for (const line of contract.lines) if (line.productId && line.productRevision) await assertPublishedProduct(db, line.manufacturerId, line.productId, line.productRevision);
@@ -404,6 +414,14 @@ async function transitionRecord(env, principal, organizationId, kind, recordId, 
         AND p.product_id = json_extract(line.value, '$.productId') AND p.revision = json_extract(line.value, '$.productRevision')
         AND p.publication_state = 'PUBLISHED' AND p.is_complete = 1))`;
   let guard = '', guardValues = [];
+  if (action === 'publish' && kind === 'offers') {
+    const expected = request.headers.get('If-Match');
+    if (expected && expected !== `"${contract.offerDigest}"`) return response(412, {error:'The offer changed. Refresh and review its current terms.'});
+    if (contract.validUntilMs <= now) return response(409, {error:'The offer has expired. Update the terms before publication.'});
+    // Bind the update to the reviewed terms and the visible product revision in the same statement.
+    guard = ` AND offer_digest = ? AND valid_until_ms > ? AND ${offerProductSql('ecosystem_supplier_offers')}`;
+    guardValues = [contract.offerDigest, now];
+  }
   if (action === 'publish' && kind === 'products' && completeness?.bom) {
     guard = ` AND EXISTS (SELECT 1 FROM ecosystem_bom_revisions b WHERE b.organization_id = ? AND b.bom_id = ? AND b.revision = ?
       AND b.publication_state IN ('REVIEWED','PUBLISHED') AND ${resolvedLines})`;
@@ -432,7 +450,9 @@ async function transitionRecord(env, principal, organizationId, kind, recordId, 
   }
   const transitionResults = await db.batch(statements);
   const transitionIndex = action === 'publish' && config.currentBy ? 1 : 0;
-  if (changed(transitionResults[transitionIndex]) === 0) return response(409, {error:'The revision changed while it was being reviewed. Refresh before publishing.'});
+  if (changed(transitionResults[transitionIndex]) === 0) return response(409, {error:kind === 'offers' && action === 'publish'
+    ? 'Refresh the offer and confirm the linked product revision is published and visible.'
+    : 'The revision changed while it was being reviewed. Refresh before publishing.'});
   await audit(db, organizationId, principal, `${kind}.${action}`, config.label, config.revisioned ? `${recordId}:${revision}` : recordId, { from: rule[0], to: rule[1], ...(reason ? { reason } : {}) });
   if (action === 'publish' && kind === 'products' && completeness?.bom?.publicationState === 'REVIEWED' && changed(transitionResults.at(-1)) > 0) {
     await audit(db, organizationId, principal, 'boms.publish', 'BOM revision', `${completeness.bom.bomId}:${completeness.bom.revision}`, {from:'REVIEWED',to:'PUBLISHED',productId:recordId,productRevision:revision});
@@ -489,7 +509,12 @@ async function listOwned(env, principal, organizationId, type) {
     return response(200, { imports: (result.results || []).map(row => ({ importId: row.import_id, resource: row.resource, recordCount: row.record_count, acceptedCount: row.accepted_count, rejectedCount: row.rejected_count, status: row.status, lastError: row.last_error, attemptCount: row.attempt_count, createdAtMs: row.created_at_ms, updatedAtMs: row.updated_at_ms })) });
   }
   const config = type === 'products' ? { table: 'ecosystem_product_revisions' } : type === 'boms' ? { table: 'ecosystem_bom_revisions' } : { table: 'ecosystem_supplier_offers' };
-  const result = await db.prepare(`SELECT contract_json, publication_state, ${type === 'offers' ? 'NULL AS published_at_ms, 0 AS is_current' : 'published_at_ms, is_current, is_complete'}, ${type === 'products' ? `(${customerProductSql('owned')}) AS customer_visible,` : ''} withdrawn_at_ms, withdrawal_reason FROM ${config.table} owned WHERE organization_id = ? ORDER BY updated_at_ms DESC LIMIT 500`).bind(organizationId).all();
+  const now = Date.now();
+  const visibility = type === 'offers' ? `(${customerOfferSql('owned')}) AS customer_visible,`
+    : type === 'products' ? `(${customerProductSql('owned')}) AS customer_visible,` : '';
+  const result = await db.prepare(`SELECT contract_json, publication_state, ${type === 'offers' ? 'NULL AS published_at_ms, 0 AS is_current' : 'published_at_ms, is_current, is_complete'},
+    ${visibility} withdrawn_at_ms, withdrawal_reason FROM ${config.table} owned WHERE organization_id = ? ORDER BY updated_at_ms DESC LIMIT 500`)
+    .bind(...(type === 'offers' ? [now, now, organizationId] : [organizationId])).all();
   return response(200, { [type]: (result.results || []).map(publicRecord) });
 }
 
@@ -602,13 +627,24 @@ export async function handleEcosystemRequest(request, env, identityOverride) {
     if (request.method === 'GET' && segments.length === 1 && segments[0] === 'me') return getMe(env, principal);
     if (request.method === 'GET' && segments.length === 1 && segments[0] === 'partner-reviews') {
       if (!await canReviewPartners(env, principal)) return response(403, { error: 'Forge reviewer access required.' });
-      const rows = await db.prepare(`SELECT p.organization_id, o.name AS organization_name, p.product_id, p.revision, p.contract_json
-        FROM ecosystem_product_revisions p JOIN ecosystem_organizations o ON o.organization_id = p.organization_id
-        WHERE p.publication_state = 'REVIEWED' AND EXISTS (SELECT 1 FROM ecosystem_memberships m
+      const submitted = `item.publication_state = 'REVIEWED' AND EXISTS (SELECT 1 FROM ecosystem_memberships m
           JOIN ecosystem_partner_accounts a ON m.access_subject = 'partner:' || a.account_id
-          WHERE m.organization_id = p.organization_id AND m.status = 'ACTIVE' AND a.status = 'ACTIVE' AND a.email_verified_at_ms IS NOT NULL)
-        ORDER BY p.updated_at_ms LIMIT 200`).all();
-      return response(200, { products: (rows.results || []).map(row => ({ organizationId: row.organization_id, organizationName: row.organization_name, productId: row.product_id, revision: row.revision, product: JSON.parse(row.contract_json) })) });
+          WHERE m.organization_id = item.organization_id AND m.status = 'ACTIVE' AND a.status = 'ACTIVE' AND a.email_verified_at_ms IS NOT NULL)`;
+      const [products, offers] = await db.batch([
+        db.prepare(`SELECT item.organization_id, o.name AS organization_name, item.product_id, item.revision, item.contract_json
+          FROM ecosystem_product_revisions item JOIN ecosystem_organizations o ON o.organization_id = item.organization_id
+          WHERE ${submitted} ORDER BY item.updated_at_ms LIMIT 200`),
+        db.prepare(`SELECT item.organization_id, o.name AS organization_name, item.offer_id, item.contract_json,
+          ${offerProductSql('item')} AS product_visible
+          FROM ecosystem_supplier_offers item JOIN ecosystem_organizations o ON o.organization_id = item.organization_id
+          WHERE ${submitted} AND item.supplier_id = item.organization_id ORDER BY item.updated_at_ms LIMIT 200`),
+      ]);
+      return response(200, {
+        products: products.results.map(row => ({ organizationId: row.organization_id, organizationName: row.organization_name,
+          productId: row.product_id, revision: row.revision, product: JSON.parse(row.contract_json) })),
+        offers: offers.results.map(row => ({ organizationId: row.organization_id, organizationName: row.organization_name,
+          offerId: row.offer_id, productVisible: row.product_visible === 1, offer: JSON.parse(row.contract_json) })),
+      });
     }
     if (request.method === 'POST' && segments.length === 1 && segments[0] === 'organizations') return createOrganization(env, principal, request);
     if (segments[0] === 'organizations' && segments.length >= 3) {
