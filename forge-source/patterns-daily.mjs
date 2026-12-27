@@ -58,15 +58,17 @@ export function projectDaily(input, params = new URLSearchParams(), now = Date.n
     const procurement=/funding|contract_signal|procurement_spike/.test(f.flag_type || '') || f.signal_kind === 'opportunity';
     const uasRelevant=UAS_TERMS.test(`${row.title} ${row.detail}`) || (!procurement && Boolean(row.component_id || row.platform_id));
     const sourceTime=Date.parse(row.source_published_at), sourceAge=now-sourceTime;
-    const currentEvidence=Number.isFinite(sourceAge) && sourceAge>=-300000 && sourceAge<=90*86400000;
-    const historical=Number.isFinite(sourceAge) && sourceAge>365*86400000;
+    const currentEvidence=Number.isFinite(sourceAge) && sourceAge>=-300000 && sourceAge<30*86400000;
+    const historical=f.evidence_window === 'background' || (Number.isFinite(sourceAge) && sourceAge>=30*86400000);
+    const recent = currentEvidence && !historical;
+    row.evidence_window = historical ? 'background' : recent ? 'recent' : 'undated';
     const linked=row.sources.some(s=>s.url);
-    row.lens=f.signal_kind === 'reporting_context' ? 'Reporting context' : historical ? 'Historical context' : procurement ? uasRelevant && currentEvidence && linked ? 'Opportunity lead · verify terms' : 'Procurement context' : uasRelevant ? 'UAS research lead' : 'Research context';
-    row.rank = WEIGHTS[kind]*100 + (uasRelevant ? 50 : 0) + (linked ? 20 : 0) + (currentEvidence ? 15 : 0) - (historical ? 30 : 0) + ({critical: 10, warning: 6, high: 6, info: 1}[f.severity] || 0);
-    row.rank_reason = `${kind} · ${uasRelevant ? 'UAS relevance' : 'broader context'} · ${linked ? 'citation attached' : 'citation missing'} · ${historical ? 'historical source' : currentEvidence ? 'source within 90 days' : 'source recency unconfirmed'}`;
+    row.lens=historical ? 'Historical context' : f.flag_type === 'publisher_report' ? 'Publisher headline' : f.signal_kind === 'reporting_context' ? 'Reporting context' : procurement ? uasRelevant && currentEvidence && linked ? 'Opportunity lead · verify terms' : 'Procurement context' : uasRelevant ? 'UAS research lead' : 'Research context';
+    row.rank = (historical ? -10000 : recent ? 100 : 0) + WEIGHTS[kind]*100 + (uasRelevant ? 50 : 0) + (linked ? 20 : 0) + (currentEvidence ? 15 : 0) - (historical ? 30 : 0) + ({critical: 10, warning: 6, high: 6, info: 1}[f.severity] || 0);
+    row.rank_reason = `${kind} · ${uasRelevant ? 'UAS relevance' : 'broader context'} · ${linked ? 'citation attached' : 'citation missing'} · ${historical ? 'historical source' : currentEvidence ? 'source within 30 days' : 'source recency unconfirmed'}`;
     records.push(row);
   }
-  records.sort((a, b) => b.rank - a.rank || a.id.localeCompare(b.id));
+  records.sort((a, b) => b.rank - a.rank || b.source_published_at.localeCompare(a.source_published_at) || a.id.localeCompare(b.id));
   const requested = Number(params.get('limit') || 10);
   const limit = Number.isFinite(requested) ? Math.max(1, Math.min(50, Math.trunc(requested))) : 10;
   const filtered_counts = Object.fromEntries([...STATES].map(k => [k, 0]));
@@ -74,7 +76,7 @@ export function projectDaily(input, params = new URLSearchParams(), now = Date.n
   const start = Number(params.get('offset'));
   const offset = requestedRecord || !Number.isSafeInteger(start) || start < 0 ? 0 :
     Math.min(start, Math.max(0, Math.floor((records.length - 1) / limit) * limit));
-  return {schema_version: 1, filtered_counts, offset, limit, generated_at: generated, projected_at:new Date(now).toISOString(), coverage, counts, ranking_version:'daily-navigation-v1', query:{q:query,state:kindFilter,record:requestedRecord || null}, record_status:requestedRecord ? ambiguousIds.has(requestedRecord) ? 'ambiguous' : records.length === 1 ? 'found' : 'missing' : null, baseline_established: flags.some(f => f?.change_schema_version === 1 && f.comparison_baseline_established === true), total: records.length, items: records.slice(offset, offset + limit)};
+  return {schema_version: 1, filtered_counts, offset, limit, generated_at: generated, projected_at:new Date(now).toISOString(), coverage, counts, ranking_version:'daily-navigation-v2', query:{q:query,state:kindFilter,record:requestedRecord || null}, record_status:requestedRecord ? ambiguousIds.has(requestedRecord) ? 'ambiguous' : records.length === 1 ? 'found' : 'missing' : null, baseline_established: flags.some(f => f?.change_schema_version === 1 && f.comparison_baseline_established === true), total: records.length, items: records.slice(offset, offset + limit)};
 }
 
 export function buildDailyEvidencePacket(collection, recordId, filters, exportedAt = new Date().toISOString()) {

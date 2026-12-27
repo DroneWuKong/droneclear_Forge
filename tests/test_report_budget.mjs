@@ -57,3 +57,37 @@ test('Groq selects the supported default while retaining explicit model permissi
     assert.equal(bodies[1].model,'custom-permitted-model'); assert.ok(!('reasoning_effort' in bodies[1]));
   } finally {globalThis.fetch=old;}
 });
+
+test('reports use canonical severity, separate background, deduplicate aliases and retain source identity', async () => {
+  const old=globalThis.fetch;
+  const records=[
+    {severity:'critical', level:'info', title:'SkyRover Knowact'},
+    {level:'warning',title:'SkyRover'},
+    {severity:'high',title:'High'},
+    {severity:'info',title:'Trial'},
+    {severity:'critical',title:'Historical lawsuit',evidence_window:'background'}
+  ];
+  const evidence = {headlines:[{title:'Drone trial',pub_date:'2026-12-23',url:'https://publisher.example/test',observation_id:'OBS-test'}]};
+  const env={WINGMAN_PROXY_SECRET:'test',ANTHROPIC_API_KEY:'fake',
+    PIE_OUTPUTS:{get:async key=>JSON.stringify(key==='flags'?records:key==='pie_brief'?{collector_evidence:evidence}:[])},
+    MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>({allowed:true})})}};
+  let prompt;
+  globalThis.fetch=async (_,opts)=>{
+    prompt=JSON.parse(opts.body).messages[0].content;
+    return Response.json({content:[{type:'text',text:'{"executive_summary":"Test"}'}]});
+  };
+  try {
+    const response=await report.fetch(request(),env);
+    assert.equal(response.status,200);
+    const out=await response.json();
+    assert.match(prompt,/2 critical, 1 warnings, 1 high, 1 informational/);
+    assert.match(prompt,/Drone trial/);
+    assert.doesNotMatch(prompt,/Historical lawsuit/);
+    assert.equal(out.raw_flag_counts.critical,2);
+    assert.equal(out.current_count,4);
+    assert.equal(out.entity_counts[0].critical,1);
+    assert.equal(out.entity_counts[0].warning,1);
+    assert.equal(out.collector_evidence.headlines[0].observation_id,'OBS-test');
+    assert.ok(out.meta.report_id);
+  } finally { globalThis.fetch=old; }
+});

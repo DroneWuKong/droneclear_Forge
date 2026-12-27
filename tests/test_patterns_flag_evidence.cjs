@@ -37,6 +37,7 @@ function harness(rows = [flag()]) {
   };
   vm.createContext(context);
   vm.runInContext(fn("flagSeverity"), context);
+  vm.runInContext(fn("evidenceDay") + fn("isBackground"), context);
   return {context,element,run(code){vm.runInContext(code,context);}};
 }
 
@@ -120,4 +121,17 @@ test('inline scripts parse and exports identify legacy scores and unregistered h
   assert.match(source,/\/static\/patterns-flag-evidence.js\?v=1/);
   assert.match(source,/legacy_heuristic_score,title,entity,detail,unregistered_hypothesis/);
   assert.doesNotMatch(source,/confidence number actually means|Higher confidence = stronger evidence chain|Verified from government records/);
+});
+
+test('recent board omits background, while explicit searches still find it', () => {
+  const page=harness([flag({title:'Texas lawsuit', evidence_window:'background', source_published_at:'2026-02-19'}),
+    flag({id:'recent',title:'New UAS coverage',source_published_at:new Date().toISOString().slice(0,10)})]);
+  page.run(fn('renderFlags','\n// ── Decision support'));
+  page.element('flag-view').value='recent';
+  page.context.renderFlags();
+  assert.doesNotMatch(page.element('flag-list').innerHTML,/Texas lawsuit/);
+  assert.match(page.element('flag-list').innerHTML,/New UAS coverage/);
+  page.element('flag-search').value='Texas';
+  page.context.renderFlags();
+  assert.match(page.element('flag-list').innerHTML,/Texas lawsuit/);
 });
