@@ -13,6 +13,50 @@ let current, selected, appliedFilters, requestSequence=0, controller;
 function links(row) {
   return row.sources.map(source=>`<li>${safeURL(source.url) ? `<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.name || new URL(source.url).hostname)} ↗</a>` : `<span>${esc(source.name || 'Source not identified')} — citation missing</span>`}<small>${esc(date(source.published_at))} · ${esc(source.citation_status.replaceAll('_',' '))}</small></li>`).join('') || '<li>No supporting citation attached.</li>';
 }
+async function loadCompleteEvidence(collection, row, panel) {
+  const button = panel.querySelector('[data-export]');
+  const status = panel.querySelector('[data-source-count]');
+  button.disabled = true;
+  const requested = new URLSearchParams({type:'daily_changes', record:row.id});
+  try {
+    const response = await fetch('/api/data?' + requested, {cache:'no-store'});
+    if (!response.ok) throw new Error('unavailable');
+    const envelope = await response.json();
+    const exact = envelope.data ?? envelope;
+    const full = exact.items?.[0];
+    const revision = collection.publication?.artifact_sha256;
+    if (!revision || exact.publication?.artifact_sha256 !== revision ||
+        exact.record_status !== 'found' || exact.items.length !== 1 ||
+        full.id !== row.id || full.fingerprint !== row.fingerprint ||
+        full.sources.length !== row.source_count) throw new Error('changed');
+    if (collection !== current || row !== selected || !button.isConnected) return;
+    row.sources = full.sources;
+    panel.querySelector('.daily-sources').innerHTML = links(row);
+    status.textContent = row.sources.length + ' of ' + row.source_count + ' references loaded.';
+    button.disabled = false;
+  } catch (error) {
+    if (button.isConnected) status.textContent = row.sources.length + ' of ' + row.source_count +
+      (error.message === 'changed' ? ' references. The snapshot changed or could not be verified. Reload before exporting.'
+        : ' references. Could not load all citations. Reopen the record to retry.');
+  }
+}
+
+async function backToList(id) {
+  const url = new URL(location.href);
+  const list = root.querySelector('[data-list]');
+  list.scrollIntoView({block:'start'});
+  if (url.hash.startsWith('#daily=')) {
+    url.hash = '';
+    history.pushState(null,'',url);
+    restoreFilters();
+    if (current?.query?.record) await load();
+  }
+  const buttons = Array.from(list.querySelectorAll('[data-id]'));
+  const target = buttons.find(button => button.dataset.id === id) || buttons[0] || root.querySelector('input');
+  target.focus?.({preventScroll:true});
+  target.scrollIntoView?.({block:'nearest'});
+}
+
 function showEvidence(id,navigate=true) {
   const matches=current?.items.filter(row=>row.id===id) || [];
   if(matches.length!==1) {
@@ -23,8 +67,9 @@ function showEvidence(id,navigate=true) {
   const row=selected=matches[0];
   const collection=current, filters={...appliedFilters};
   const panel=root.querySelector('[data-evidence]');
-  panel.innerHTML=`<p class="daily-eyebrow">Evidence dossier</p><h3>${esc(row.title)}</h3><p>${esc(row.detail)}</p><dl><dt>What changed</dt><dd>${esc(row.change_reason)}</dd><dt>Why it may matter</dt><dd>${esc(row.implication || 'No reviewed implication attached. Inspect the evidence and affected records.')}</dd><dt>Evidence status</dt><dd>${esc(row.review_status)} · ${esc(date(row.source_published_at))}${row.source_date_basis ? ` · ${esc(row.source_date_basis.replaceAll('_',' '))}` : ''}</dd></dl><ul class="daily-sources">${links(row)}</ul><div class="daily-actions"><a href="${esc(row.record_url)}">Full signal record →</a><a href="${esc(row.research_url)}">Research this topic →</a></div>${row.component_id ? `<a href="https://uas-forge.com/dossier/?component=${encodeURIComponent(row.component_id)}">Component dossier →</a>` : row.platform_id ? `<a href="https://uas-forge.com/dossier/?platform=${encodeURIComponent(row.platform_id)}">Platform dossier →</a>` : ''}<button type="button" data-export>Export evidence packet</button><button type="button" data-back-to-list>Back to daily list</button><p class="daily-note">A linked source is a research lead. Claim support and source independence remain unreviewed unless explicitly recorded.</p>`;
-  panel.querySelector('[data-back-to-list]').addEventListener('click',()=>root.querySelector('[data-list]').scrollIntoView({block:'start'}));
+  panel.innerHTML=`<p class="daily-eyebrow">Evidence dossier</p><h3>${esc(row.title)}</h3><p>${esc(row.detail)}</p><dl><dt>What changed</dt><dd>${esc(row.change_reason)}</dd><dt>Why it may matter</dt><dd>${esc(row.implication || 'No reviewed implication attached. Inspect the evidence and affected records.')}</dd><dt>Evidence status</dt><dd>${esc(row.review_status)} · ${esc(date(row.source_published_at))}${row.source_date_basis ? ` · ${esc(row.source_date_basis.replaceAll('_',' '))}` : ''}</dd></dl><p role="status" data-source-count>${row.sources.length} of ${row.source_count ?? row.sources.length} references</p><ul class="daily-sources">${links(row)}</ul><div class="daily-actions"><a href="${esc(row.record_url)}">Full signal record →</a><a href="${esc(row.research_url)}">Research this topic →</a></div>${row.component_id ? `<a href="https://uas-forge.com/dossier/?component=${encodeURIComponent(row.component_id)}">Component dossier →</a>` : row.platform_id ? `<a href="https://uas-forge.com/dossier/?platform=${encodeURIComponent(row.platform_id)}">Platform dossier →</a>` : ''}<button type="button" data-export>Export evidence packet</button><button type="button" data-back-to-list>Back to daily list</button><p class="daily-note">A linked source is a research lead. Claim support and source independence remain unreviewed unless explicitly recorded.</p>`;
+  if (row.source_count > row.sources.length) loadCompleteEvidence(collection,row,panel);
+  panel.querySelector('[data-back-to-list]').addEventListener('click',()=>backToList(row.id));
   if(navigate && window.matchMedia?.('(max-width:760px)')?.matches) panel.scrollIntoView({block:'start'});
   panel.querySelector('[data-export]').addEventListener('click',()=>{
     const packet=buildDailyEvidencePacket(collection,row.id,filters);
@@ -69,7 +114,7 @@ async function load() {
     pager.hidden = !!linked || total <= current.items.length;
     root.querySelector('[data-prev]').disabled = !first;
     root.querySelector('[data-next]').disabled = last >= total;
-    list.innerHTML=current.items.map(row=>`<article class="daily-row"><div class="daily-row-meta"><span>${esc(row.change_kind)}</span><span>${esc(row.lens)}</span></div><button class="daily-title" data-id="${esc(row.id)}">${esc(row.title)}</button><p>${esc(row.detail.slice(0,210))}${row.detail.length>210?'…':''}</p><div class="daily-row-meta"><span>${esc(date(row.source_published_at))}</span><span>${row.sources.filter(source=>safeURL(source.url)).length} references · ${esc(row.review_status)}</span></div><small>Priority: ${esc(row.rank_reason)}</small></article>`).join('')||'<p>No matching records in this collection. This does not establish absence.</p>';
+    list.innerHTML=current.items.map(row=>`<article class="daily-row"><div class="daily-row-meta"><span>${esc(row.change_kind)}</span><span>${esc(row.lens)}</span></div><button class="daily-title" data-id="${esc(row.id)}">${esc(row.title)}</button><p>${esc(row.detail.slice(0,210))}${row.detail.length>210?'…':''}</p><div class="daily-row-meta"><span>${esc(date(row.source_published_at))}</span><span>${row.source_count ?? row.sources.length} references · ${esc(row.review_status)}</span></div><small>Priority: ${esc(row.rank_reason)}</small></article>`).join('')||'<p>No matching records in this collection. This does not establish absence.</p>';
     list.querySelectorAll('[data-id]').forEach(button=>button.addEventListener('click',()=>showEvidence(button.dataset.id)));
     if(linked) showEvidence(linked,false);
     else if(current.items.length)showEvidence(current.items[0].id,false);
@@ -103,4 +148,19 @@ if(root) {
   const navigate=()=>{restoreFilters();load();};
   window.addEventListener('popstate',navigate);window.addEventListener('hashchange',navigate);
   restoreFilters();renderSaved();load();
+  if (typeof document.querySelector === 'function') refreshCoverage();
+}
+
+async function refreshCoverage() {
+  const target = document.getElementById('daily-coverage');
+  if (!target) return;
+  try {
+    const response = await fetch('/api/data?type=data_quality_score');
+    if (!response.ok) return;
+    const body = await response.json();
+    const c = (body.data ?? body).dimensions?.source_coverage?.components;
+    if (!Number.isInteger(c?.healthy_active_sources) || !(c.active_sources > 0)) return;
+    target.textContent = (c.healthy_active_sources < c.active_sources ? 'Partial collection. ' : '') +
+      c.healthy_active_sources + ' of ' + c.active_sources + ' active collectors healthy.';
+  } catch { /* Keep the explicit unverified state. */ }
 }

@@ -53,10 +53,10 @@ REPLACEMENTS = (
         'PIE Search — Flags, Predictions, Actors, Entities & Intel',""",
     ),
     Replacement(
-        'build_static.py',
-        "'ask-pie/':       'https://uas-patterns.com/ask-pie/'",
-        "    'priorities/':      'https://uas-patterns.com/priorities/',\n    'clock/':          'https://uas-patterns.com/clock/',",
-        "    'priorities/':      'https://uas-patterns.com/priorities/',\n    'ask-pie/':       'https://uas-patterns.com/ask-pie/',\n    'clock/':          'https://uas-patterns.com/clock/',",
+        'tools/build_navigation.py',
+        " ask-pie ",
+        " patterns brief ",
+        " ask-pie patterns brief ",
     ),
     Replacement(
         'build_static.py',

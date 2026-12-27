@@ -259,14 +259,16 @@ function renderFullBrief(b){
   var i;
 
   html += '<div class="signal-bar">'
-    + '<div class="signal-stat critical"><span class="num">'+esc(sig.critical||0)+'</span><span class="lbl">Critical</span></div>'
-    + '<div class="signal-stat warning"><span class="num">'+esc(sig.warning||0)+'</span><span class="lbl">Warning</span></div>'
-    + '<div class="signal-stat new"><span class="num">'+esc(sig.new_today||0)+'</span><span class="lbl">New</span></div>'
-    + '<div class="signal-stat"><span class="num">'+esc(sig.total_flags||0)+'</span><span class="lbl">Flags</span></div>'
+    + '<div class="signal-stat critical"><span class="num">'+esc(sig.critical)+'</span><span class="lbl">Critical</span></div>'
+    + '<div class="signal-stat warning"><span class="num">'+esc(sig.warning)+'</span><span class="lbl">Warning</span></div>'
+    + '<div class="signal-stat new"><span class="num">'+esc(sig.new_today)+'</span><span class="lbl">New</span></div>'
+    + '<div class="signal-stat"><span class="num">'+esc(sig.total_flags)+'</span><span class="lbl">Flags</span></div>'
     + '</div>'
     + '<div class="concern-bar"><div class="dot"></div>'+esc(sig.top_concern||'')+'</div>';
 
   html += '<div class="headline">'+esc(b.headline||'')+'</div>';
+  if(b.generator) html += '<p>Brief source · '+esc(b.generator)+'</p>';
+  for(const note of b.corrections || []) html += '<p>'+esc(note)+'</p>';
 
   html += '<div class="section-label">&#128308; Lead Story</div>'
     + '<div class="brief-card lead">'
@@ -370,48 +372,52 @@ function flagChips(ids, sevMap, cap){
 function renderSnapshot(entry){
   var d = entry.day;
   var counts = countSeverities(d.flag_severities);
-  var infoCount = counts.info + counts.other;
+  var complete = Number.isInteger(d.total) && d.flag_severities && Object.keys(d.flag_severities).length === d.total;
+  var infoCount = complete ? counts.info : 'Unknown';
   var html = '';
 
   html += '<div class="signal-bar">'
-    + '<div class="signal-stat critical"><span class="num">'+esc(d.critical||0)+'</span><span class="lbl">Critical</span></div>'
-    + '<div class="signal-stat warning"><span class="num">'+esc(d.warning||0)+'</span><span class="lbl">Warning</span></div>'
+    + '<div class="signal-stat critical"><span class="num">'+esc(d.critical)+'</span><span class="lbl">Critical</span></div>'
+    + '<div class="signal-stat warning"><span class="num">'+esc(d.warning)+'</span><span class="lbl">Warning</span></div>'
     + '<div class="signal-stat"><span class="num">'+esc(infoCount)+'</span><span class="lbl">Info</span></div>'
-    + '<div class="signal-stat"><span class="num">'+esc(d.total||0)+'</span><span class="lbl">Flags</span></div>'
+    + '<div class="signal-stat"><span class="num">'+esc(d.total)+'</span><span class="lbl">Flags</span></div>'
     + '</div>';
 
   html += '<div class="headline">Flag-level snapshot for '+esc(fmtDate(d.date))+' &mdash; '
-    + esc(d.critical||0)+' critical and '+esc(d.warning||0)+' warning signals across '+esc(d.total||0)+' tracked flags.</div>';
+    + esc(d.critical)+' critical and '+esc(d.warning)+' warning signals across '+esc(d.total)+' tracked flags.</div>';
 
-  html += '<div class="snapshot-note">Full narrative briefs are retained for the current day only. '
-    + 'Historical entries preserve the day\'s flag-level state: severity mix and flag churn vs the prior day. '
-    + 'See <a href="/brief/">today\'s brief</a> for the current narrative, or <a href="/patterns/">Flags</a> for live flag detail.</div>';
-
-  // Severity breakdown
-  html += '<div class="section-label">&#128202; Severity Breakdown</div><div class="sev-rows">';
-  var total = Math.max(1, d.total || 0);
-  for(var i=0;i<SEV_ORDER.length;i++){
-    var sv = SEV_ORDER[i];
-    var c = counts[sv];
-    var pct = Math.round((c/total)*100);
-    html += '<div class="sev-row">'
-      + '<span class="sev-name" style="color:'+SEV_COLORS[sv]+'">'+esc(sv)+'</span>'
-      + '<div class="sev-track"><div class="sev-fill" style="width:'+pct+'%;background:'+SEV_COLORS[sv]+'"></div></div>'
-      + '<span class="sev-count">'+c+'</span>'
-      + '</div>';
+  if(d.headline || d.lead_story){
+    html += '<details><summary>Read archived briefing</summary>'+renderFullBrief(d)+'</details>';
   }
-  if(counts.other > 0){
-    var pctO = Math.round((counts.other/total)*100);
-    html += '<div class="sev-row">'
-      + '<span class="sev-name" style="color:'+SEV_COLORS.other+'">other</span>'
-      + '<div class="sev-track"><div class="sev-fill" style="width:'+pctO+'%;background:'+SEV_COLORS.other+'"></div></div>'
-      + '<span class="sev-count">'+counts.other+'</span>'
-      + '</div>';
-  }
-  html += '</div>';
+  if(complete){
+    // Severity breakdown
+    html += '<div class="section-label">&#128202; Severity Breakdown</div><div class="sev-rows">';
+    var total = Math.max(1, d.total || 0);
+    for(var i=0;i<SEV_ORDER.length;i++){
+      var sv = SEV_ORDER[i];
+      var c = counts[sv];
+      var pct = Math.round((c/total)*100);
+      html += '<div class="sev-row">'
+        + '<span class="sev-name" style="color:'+SEV_COLORS[sv]+'">'+esc(sv)+'</span>'
+        + '<div class="sev-track"><div class="sev-fill" style="width:'+pct+'%;background:'+SEV_COLORS[sv]+'"></div></div>'
+        + '<span class="sev-count">'+c+'</span>'
+        + '</div>';
+    }
+    if(counts.other > 0){
+      var pctO = Math.round((counts.other/total)*100);
+      html += '<div class="sev-row">'
+        + '<span class="sev-name" style="color:'+SEV_COLORS.other+'">other</span>'
+        + '<div class="sev-track"><div class="sev-fill" style="width:'+pctO+'%;background:'+SEV_COLORS.other+'"></div></div>'
+        + '<span class="sev-count">'+counts.other+'</span>'
+        + '</div>';
+    }
+    html += '</div>';
 
+  } else {
+    html += '<p>Complete severity breakdown unavailable for this snapshot.</p>';
+  }
   // Day-over-day churn
-  html += '<div class="section-label">&#128260; Change vs Prior Day</div>';
+  html += '<div class="section-label">&#128260; Change vs previous snapshot</div>';
   if(entry.delta){
     html += '<div class="brief-card delta-new">'
       + '<div class="card-header"><span class="sev sev-info" style="background:var(--green);box-shadow:0 0 6px #22c55e55"></span>'
@@ -420,11 +426,11 @@ function renderSnapshot(entry){
       + '</div>';
     html += '<div class="brief-card delta-resolved">'
       + '<div class="card-header"><span class="sev" style="background:var(--purple);box-shadow:0 0 6px #a78bfa55"></span>'
-      + '<span class="card-title">Dropped / resolved flags</span><span class="badge badge-purple">&minus;'+entry.delta.removed.length+'</span></div>'
+      + '<span class="card-title">Not observed in this snapshot</span><span class="badge badge-purple">&minus;'+entry.delta.removed.length+'</span></div>'
       + flagChips(entry.delta.removed, entry.delta.prevSeverities, 24)
       + '</div>';
   } else {
-    html += '<div class="brief-card"><div class="card-body" style="margin-bottom:0">Earliest day in the archive &mdash; no prior day to compare against.</div></div>';
+    html += '<div class="brief-card"><div class="card-body" style="margin-bottom:0">No comparable earlier snapshot available.</div></div>';
   }
 
   html += '<div class="brief-footer">PIE archive snapshot &middot; '+esc(d.date)+'</div>';
@@ -473,9 +479,21 @@ function dayBlob(d){
 var ENTRIES = [];   // [{date, kind:'today'|'history', brief?, day?, delta?, blob, sub}]
 var SELECTED = null;
 
+function normalizeDay(day){
+  const sig = day.signal_summary || {};
+  const count = (...values) => values.find(n => Number.isSafeInteger(n) && n >= 0) ?? 'Unknown';
+  const critical = count(sig.critical, day.critical);
+  const warning = count(sig.warning, day.warning);
+  const total = count(sig.total_flags, day.total, day.total_flags);
+  return {...day,critical,warning,total,signal_summary:{...sig,critical,warning,total_flags:total,
+    new_today:count(sig.new_today,day.new)}};
+}
+
 function buildEntries(brief, history){
+  if(brief) brief = normalizeDay(brief);
   var entries = [];
-  var days = (history && history.days) ? history.days.slice() : [];
+  var rows = Array.isArray(history) ? history : history?.days;
+  var days = Array.isArray(rows) ? rows.filter(d => d?.date).map(normalizeDay) : [];
   // sort ascending for delta computation
   days.sort(function(a,b){ return String(a.date||'') < String(b.date||'') ? -1 : 1; });
 
@@ -487,7 +505,7 @@ function buildEntries(brief, history){
     var d = days[i];
     if(!d || !d.date) continue;
     var delta = null;
-    if(i > 0 && days[i-1] && days[i-1].flag_ids){
+    if(i > 0 && Array.isArray(days[i-1].flag_ids) && Array.isArray(d.flag_ids)){
       var prev = days[i-1];
       var prevSet = {}, curSet = {}, j;
       var pids = prev.flag_ids || [], cids = d.flag_ids || [];
@@ -501,8 +519,8 @@ function buildEntries(brief, history){
     }
     byDate[String(d.date)] = {
       date: String(d.date), kind: 'history', day: d, delta: delta,
-      blob: dayBlob(d),
-      sub: (d.critical||0)+' crit &middot; '+(d.warning||0)+' warn &middot; '+(d.total||0)+' flags'
+      blob: dayBlob(d)+' '+briefBlob(d),
+      sub: (d.critical)+' crit &middot; '+(d.warning)+' warn &middot; '+(d.total)+' flags'
     };
   }
 
@@ -512,7 +530,7 @@ function buildEntries(brief, history){
     entries.push({
       date: briefDate, kind: 'today', brief: brief,
       blob: briefBlob(brief),
-      sub: (sig.critical||0)+' crit &middot; '+(sig.warning||0)+' warn &middot; '+(sig.total_flags||0)+' flags'
+      sub: (sig.critical)+' crit &middot; '+(sig.warning)+' warn &middot; '+(sig.total_flags)+' flags'
     });
     delete byDate[briefDate];
   }

@@ -1843,33 +1843,11 @@ DEFAULT_SEO = (
 # Main Forge tooling lives on uas-forge.com. Legacy nvmill*/uas-intel.com
 # domains 301 → new ones across (see _redirects).
 # Module-level so both inject_seo() and generate_sitemap() share it.
+from tools.build_navigation import PATTERNS_ROUTES
 CANONICAL_OVERRIDES = {
     # UAS- hub — cross-domain landing page, canonical on uas-forge.com
     'hub/':            'https://uas-forge.com/hub/',
-    # Patterns flags dashboard — on uas-patterns.com (Pro merged)
-    'patterns/':       'https://uas-patterns.com/patterns/',
-    # Patterns free / public — uas-patterns.com
-    'patterns-home/':  'https://uas-patterns.com/patterns-home/',
-    'priorities/':      'https://uas-patterns.com/priorities/',
-    'ask-pie/':       'https://uas-patterns.com/ask-pie/',
-    'clock/':          'https://uas-patterns.com/clock/',
-    'ddg/':            'https://uas-patterns.com/ddg/',
-    'brief/':          'https://uas-patterns.com/brief/',
-    'analytics/':      'https://uas-patterns.com/analytics/',
-    'lexicon/':        'https://uas-patterns.com/lexicon/',
-    'api-docs/':       'https://uas-patterns.com/api-docs/',
-    'pie-search/':     'https://uas-patterns.com/pie-search/',
-    'brief-archive/':  'https://uas-patterns.com/brief-archive/',
-    'miner-health/':   'https://uas-patterns.com/miner-health/',
-    'intel-health/':   'https://uas-patterns.com/intel-health/',
-    # Intel — merged into uas-patterns.com
-    'intel/':              'https://uas-patterns.com/intel/',
-    'intel/feed/':         'https://uas-patterns.com/intel/feed/',
-    'intel-commercial/':   'https://uas-patterns.com/intel-commercial/',
-    'intel-dfr/':          'https://uas-patterns.com/intel-dfr/',
-    'industry/':           'https://uas-patterns.com/industry/',
-    'tracker/':            'https://uas-patterns.com/tracker/',
-    'timeline/':           'https://uas-patterns.com/timeline/',
+    **{route + '/': f'{PATTERNS_URL}/{route}/' for route in PATTERNS_ROUTES},
     # Main Forge — uas-forge.com
     'forge/':              'https://uas-forge.com/forge/',
     'browse/':             'https://uas-forge.com/browse/',
@@ -2892,7 +2870,7 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
     ROOT_INTEL_FILES = ['flags.json', 'forecast_review_queue.json', 'code_evolution_review_queue.json',
                         'analytic_judgments.json', 'publication_inputs.json',
                         'intelligence_advisories.json',
-                        'flags.xml', 'brief.xml', 'pie_flags.json', 'pie_predictions.json', 'predictions_best.json',
+                        'pie_flags.json', 'pie_predictions.json', 'predictions_best.json',
                         'pie_brief.json', 'pie_brief_history.json', 'pie_trends.json', 'solicitations.json',
                         'intel_articles.json', 'intel_companies.json', 'intel_platforms.json',
                         'intel_programs.json', 'forge_intel.json', 'entity_graph.json',
@@ -2910,6 +2888,9 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
         if os.path.exists(src):
             copy_root_intel_file(src, dst, fname)
     print(f"  Copied {len(ROOT_INTEL_FILES)} intel files to build root")
+
+    from tools.patterns_rss import write_feeds
+    write_feeds(SRC_DIR, BUILD_DIR)
 
     # Master DB files — served at /data/<vertical>/<vertical>_master.json to
     # match the absolute fetch paths in intel.html (commit 799e568). Without

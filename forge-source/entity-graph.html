@@ -114,7 +114,7 @@ body{background:#0c0c0a;color:#b8b0a0;font-family:'DM Sans',system-ui,sans-serif
         if (rf.ok) { var j = await rf.json(); RAW = j.data || j; }
       } catch(e) {}
     }
-    if (!RAW) { document.getElementById('loading').textContent = 'Failed to load entity graph.'; return; }
+    if (!RAW?.entities || !window.d3) throw new Error('Graph resources unavailable');
     document.getElementById('loading').style.display = 'none';
     build();
     initSVG();
@@ -340,7 +340,7 @@ body{background:#0c0c0a;color:#b8b0a0;font-family:'DM Sans',system-ui,sans-serif
     openPanel(d);
   }
 
-  svg.on && document.getElementById('graph').addEventListener('click', function() { closePanel(); });
+  document.getElementById('graph').addEventListener('click', function() { closePanel(); });
 
   function openPanel(d) {
     document.getElementById('pname').textContent = d.name;
@@ -407,6 +407,7 @@ body{background:#0c0c0a;color:#b8b0a0;font-family:'DM Sans',system-ui,sans-serif
 
   // ── Search ────────────────────────────────────────────────────────────────
   document.getElementById('search').addEventListener('input', function(e) {
+    if (!nodeSel) return;
     var q = e.target.value.toLowerCase().trim();
     if (!q) { nodeSel.selectAll('g.node').attr('opacity', 1); linkSel.selectAll('line').attr('opacity', 0.6); return; }
     nodeSel.selectAll('g.node').attr('opacity', function(d) {
@@ -420,7 +421,7 @@ body{background:#0c0c0a;color:#b8b0a0;font-family:'DM Sans',system-ui,sans-serif
     btn.addEventListener('click', function() {
       document.querySelectorAll('.fpill').forEach(function(b) { b.classList.remove('active'); });
       btn.classList.add('active');
-      applyFilter(btn.dataset.f);
+      if (nodeSel) applyFilter(btn.dataset.f);
     });
   });
 
@@ -431,7 +432,16 @@ body{background:#0c0c0a;color:#b8b0a0;font-family:'DM Sans',system-ui,sans-serif
     if (sim) sim.force('center', d3.forceCenter(width/2, height/2)).alpha(0.2).restart();
   }
 
-  load();
+  load().catch(() => {
+    const loading = document.getElementById('loading');
+    loading.style.display = 'block';
+    loading.textContent = 'Entity graph unavailable. ';
+    const retry = document.createElement('button');
+    retry.textContent = 'Retry';
+    retry.addEventListener('click', () => location.reload());
+    loading.append(retry);
+    document.getElementById('status').textContent = 'Unavailable';
+  });
 })();
 </script>
 </main>
