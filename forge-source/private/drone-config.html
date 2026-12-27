@@ -65,6 +65,7 @@ td.num{text-align:right;font:600 12px var(--mono);white-space:nowrap}
 tfoot td{font:700 12px var(--mono);border-top:1px solid var(--border)}
 .actions{display:flex;gap:10px;margin-top:16px;flex-wrap:wrap}
 .actions .btn{width:auto;flex:1;min-width:160px}
+.actions .btn:disabled{opacity:.5;cursor:not-allowed}
 .note{margin-top:24px;font:400 12px var(--mono);color:var(--text-d2);border-left:2px solid var(--border);padding-left:12px;line-height:1.6;max-width:880px}
 .tag{font:700 8px var(--mono);padding:1px 5px;border-radius:3px;margin-left:5px}
 .tag.ndaa{color:var(--green);border:1px solid var(--green)}
@@ -86,11 +87,9 @@ tfoot td{font:700 12px var(--mono);border-top:1px solid var(--border)}
 <div class="wrap">
   <h1>Build Configurator</h1>
   <div class="sub">
-    Constraint-driven auto-builder. Set a prop class, battery, payload and a
-    flight-time target — it greedily picks a <b>compatibility-valid</b>
-    component build from the parts DB (same 12-check engine as the Builder),
-    then estimates thrust-to-weight and hover endurance. Thrust &amp; flight-time
-    figures are <b>first-order estimates</b>, not bench data.
+    Choose constraints to preview a parts list. Catalog entries can be incomplete.
+    Verify fit, pricing and compliance independently. Thrust and flight time are
+    <b>first-order estimates</b> that require bench testing.
   </div>
   <div class="provenance" id="provenance">loading parts-input provenance…</div>
 
@@ -111,7 +110,8 @@ tfoot td{font:700 12px var(--mono);border-top:1px solid var(--border)}
         </select></div>
       <label class="chkrow"><input type="checkbox" id="ndaa"> NDAA-compliant parts only</label>
       <div class="field"><label>Budget cap (USD, optional)</label>
-        <input type="number" id="budget" min="0" step="50" placeholder="no cap"></div>
+        <input type="number" id="budget" min="0" step="0.01" placeholder="no cap" aria-describedby="budget-help">
+        <small id="budget-help">Checks the selected parts total before sending to Builder.</small></div>
       <button class="btn" id="go">Generate build</button>
     </div>
 
@@ -195,7 +195,13 @@ function escMinA(prop){return near(ESC_MIN,prop);}
 
 let DB=null,P={};
 const PROPS=[5,7,10],CELLS=[4,6,8,12];
-let target={prop:5,cells:6,payload:0,time:15,optimize:'time',ndaa:false,budget:null};
+let target={prop:5,cells:6,payload:0,time:15,optimize:'time',ndaa:false};
+
+// The frames category also contains separately sold guards, mounts and plates.
+function frameListing({name}){
+  return /\bframe(?:s|set)?\b/i.test(name)&&
+    !/\b(replacement|spares?|mounts?|plates?|walls?|panels?|guards?|adapters?|arms?|screws?|hardware|standoffs?|bumpers?|brackets?|canopy|strap|accessories|parts?|pads?|braces?|dampers?|conversion)\b/i.test(name);
+}
 
 fetch('/static/forge_database.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(db=>{
   if(!db){document.getElementById('results').innerHTML='<div class="empty">parts database unavailable.</div>';return;}
@@ -207,7 +213,8 @@ fetch('/static/forge_database.json',{cache:'no-store'}).then(r=>r.ok?r.json():nu
   for(const cat in db.components)P[cat]=db.components[cat].map(c=>({...c,_cat:cat,
     _w:(typeof c.weight_g==='number'?c.weight_g:((c.schema_data||{}).weight_g||0)),
     _p:(typeof c.approx_price==='number'?c.approx_price:(c.price_usd||0)),
-    _ndaa:!!(c.ndaa_compliant||(c.compliance&&c.compliance.ndaa_compliant))}));
+    _ndaa:(c.ndaa_compliant??c.compliance?.ndaa_compliant)===true&&c.compliance?.ndaa_compliant!==false}));
+  P.frames=(P.frames||[]).filter(frameListing);
   initControls();
 });
 
@@ -222,8 +229,11 @@ function initControls(){
   py.oninput=()=>{target.payload=+py.value;document.getElementById('v-payload').textContent=(+py.value>=1000?(py.value/1000)+' kg':py.value+' g');};
   tm.oninput=()=>{target.time=+tm.value;document.getElementById('v-time').textContent=tm.value+' min';};
   document.getElementById('optimize').onchange=e=>target.optimize=e.target.value;
-  document.getElementById('ndaa').onchange=e=>target.ndaa=e.target.checked;
-  document.getElementById('budget').oninput=e=>target.budget=e.target.value?+e.target.value:null;
+  document.getElementById('ndaa').onchange=e=>{
+    target.ndaa=e.target.checked;
+    if(CURRENT)renderBuild(solve());
+  };
+  document.getElementById('budget').oninput=()=>{if(CURRENT)checkBudget();};
   document.getElementById('go').onclick=()=>{const b=solve();renderBuild(b);};
   document.getElementById('methodology').innerHTML=
     "Auto-build is a greedy slot fill: frame → motors → power (AIO stack preferred, "+
@@ -244,7 +254,6 @@ function setOn(el,v){el.querySelectorAll('button').forEach(b=>b.classList.toggle
 function pick(cat,filterFn,scoreFn){
   let list=(P[cat]||[]).filter(filterFn);
   if(target.ndaa)list=list.filter(p=>p._ndaa);
-  if(!list.length&&target.ndaa)list=(P[cat]||[]).filter(filterFn); // relax NDAA if it empties a slot
   if(!list.length)return null;
   list.sort((a,b)=>scoreFn(a)-scoreFn(b));
   return list[0];
@@ -348,25 +357,46 @@ function finalize(idx,motorCount,warn){
   ['frames','motors','propellers','batteries'].forEach(c=>{if(!idx[c])miss.push(SLOT_LBL[c]);});
   if(!idx.stacks&&!(idx.flight_controllers&&idx.escs))miss.push('power (stack or FC+ESC)');
   if(miss.length)warn.unshift({t:'bad',m:`No compatible ${miss.join(', ')} found for ${target.prop}" / ${target.cells}S in the parts DB — try a different prop class or cell count.`});
-  // NDAA relaxation: filter emptied a slot so a non-NDAA part was used
-  if(target.ndaa){
-    const relaxed=Object.keys(idx).filter(c=>!idx[c]._ndaa).map(c=>SLOT_LBL[c]);
-    if(relaxed.length)warn.push({t:'warn',m:`NDAA-only could not be met for: ${relaxed.join(', ')} — no compliant + compatible option in the DB, so a non-NDAA part was substituted.`});
-  }
+  if(target.ndaa&&miss.length)warn.push({t:'warn',m:'Some required slots have no qualifying catalog match. The NDAA filter remains active.'});
   // alerts
   if(sim.twr&&sim.twr<2)warn.unshift({t:sim.twr<1.5?'bad':'warn',m:`Thrust-to-weight ≈ ${sim.twr.toFixed(2)}:1 — ${sim.twr<1.5?'will struggle to fly':'sluggish; lighter payload or bigger motors recommended'}.`});
   if(sim.time&&sim.time<target.time)warn.push({t:'warn',m:`Estimated endurance ${Math.round(sim.time)} min is below your ${target.time} min target — try a larger pack or lighter payload.`});
-  if(idx.batteries&&sim.twr>=2&&(!sim.time||sim.time>=target.time))warn.push({t:'ok',m:`Build hits target: TWR ${sim.twr.toFixed(2)}:1, ≈${Math.round(sim.time)} min endurance.`});
-  return {idx,motorCount,sim,warn};
+  if(!warn.length&&idx.batteries&&sim.twr>=2&&sim.time>=target.time)warn.push({t:'ok',m:`Estimated flight target met at ${sim.twr.toFixed(2)}:1 and ≈${Math.round(sim.time)} min.`});
+  return {idx,motorCount,sim,warn,incomplete:miss.length>0};
 }
 
 // ── render ──
 const SLOTS_ORDER=[['frames','Frame'],['motors','Motors'],['stacks','AIO stack'],['flight_controllers','Flight controller'],['escs','ESC'],['propellers','Propellers'],['batteries','Battery'],['fpv_cameras','FPV camera'],['video_transmitters','Video TX'],['receivers','Receiver'],['gps_modules','GPS'],['antennas','Antenna']];
 let CURRENT=null;
+const usd=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+function priceSummary({idx,motorCount}){
+  let cents=0,missing=0;
+  for(const [category,part] of Object.entries(idx)){
+    const price=Number(part._p);
+    if(!Number.isFinite(price)||price<=0){missing++;continue;}
+    const qty=['motors','propellers'].includes(category)?motorCount:1;
+    cents+=Math.round(price*100)*qty;
+  }
+  return {cents,missing};
+}
+function checkBudget(){
+  const input=document.getElementById('budget');
+  const {cents,missing}=priceSummary(CURRENT);
+  const limit=input.value===''?null:Math.round(input.valueAsNumber*100);
+  let message='';
+  if(!input.validity.valid)message='Enter a nonnegative budget in dollars and cents.';
+  else if(limit!==null&&cents>limit)message=`Over budget by ${usd(cents-limit)}. Priced parts total ${usd(cents)} against a ${usd(limit)} cap.`;
+  else if(limit!==null&&missing)message='Budget unverified. One or more parts have no price.';
+  const note=document.getElementById('budget-status');
+  note.textContent=message;
+  note.hidden=!message;
+  document.getElementById('send').disabled=!!message||CURRENT.incomplete;
+  document.querySelectorAll('#results .alert.ok').forEach(el=>el.hidden=!!message);
+}
 function renderBuild(b){
   CURRENT=b;
   const {idx,motorCount,sim,warn}=b;
-  const tcost=Object.keys(idx).reduce((n,c)=>n+(idx[c]._p||0)*(({motors:motorCount,propellers:motorCount})[c]||1),0);
+  const {cents,missing}=priceSummary(b);
   const g=(cls,v,l)=>`<div class="g ${cls}"><div class="v">${v}</div><div class="l">${l}</div></div>`;
   const twrCls=!sim.twr?'neutral':sim.twr>=2?'ok':sim.twr>=1.5?'warn':'bad';
   const timeCls=!sim.time?'neutral':sim.time>=target.time?'ok':'warn';
@@ -374,8 +404,8 @@ function renderBuild(b){
     g(twrCls,sim.twr?sim.twr.toFixed(2)+':1':'—','thrust : weight')+
     g(timeCls,sim.time?Math.round(sim.time)+' min':'—','est. endurance')+
     g('neutral',(sim.auw>=1000?(sim.auw/1000).toFixed(2)+' kg':Math.round(sim.auw)+' g'),'AUW (incl payload)')+
-    g('neutral','$'+Math.round(tcost).toLocaleString(),'parts cost')+
-    '</div>';
+    g('neutral',usd(cents),missing?'priced parts only':'parts cost')+
+    '</div><div class="alert bad" id="budget-status" role="status" hidden></div>';
   if(warn.length)html+='<div class="alerts">'+warn.map(w=>`<div class="alert ${w.t}">${w.m}</div>`).join('')+'</div>';
   html+='<table><thead><tr><th>Slot</th><th>Part</th><th class="num">Qty</th><th class="num">Wt (g)</th><th class="num">$</th></tr></thead><tbody>';
   SLOTS_ORDER.forEach(([cat,label])=>{
@@ -387,13 +417,14 @@ function renderBuild(b){
       swapHTML(cat,part,idx)+`</td>`+
       `<td class="num">${qty}</td><td class="num">${part._w?(part._w*qty):('~'+wOf(part,cat)*qty)}</td><td class="num">${part._p?'$'+(part._p*qty).toLocaleString():'—'}</td></tr>`;
   });
-  html+=`</tbody><tfoot><tr><td colspan="3">Total</td><td class="num">${sim.auw-target.payload?Math.round(sim.auw-target.payload):'—'}</td><td class="num">$${Math.round(tcost).toLocaleString()}</td></tr></tfoot></table>`;
+  html+=`</tbody><tfoot><tr><td colspan="3">${missing?'Priced subtotal':'Total'}</td><td class="num">${sim.auw-target.payload?Math.round(sim.auw-target.payload):'—'}</td><td class="num">${usd(cents)}</td></tr></tfoot></table>`;
   html+='<div class="actions">'+
     '<button class="btn" id="send">Send to Builder →</button>'+
     '<button class="btn sec" id="copy">Copy BOM</button>'+
     '<button class="btn sec" id="regen">Regenerate</button></div>';
   html+=framePanelHTML();
   document.getElementById('results').innerHTML=html;
+  checkBudget();
   document.getElementById('send').onclick=sendToBuilder;
   document.getElementById('copy').onclick=copyBOM;
   document.getElementById('regen').onclick=()=>renderBuild(solve());

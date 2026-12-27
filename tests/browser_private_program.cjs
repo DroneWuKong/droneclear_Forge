@@ -19,7 +19,7 @@ async function run() {
       const page = await browser.newPage({viewport:{width,height:900},serviceWorkers:'block'});
       page.setDefaultTimeout(6000);
       const errors = [];
-      let offline = false;
+      let offline = false, corrupt = '';
       page.on('pageerror', e => errors.push(e.message));
       await page.route('**/*', async route => {
         const req = route.request();
@@ -28,6 +28,7 @@ async function run() {
         const asset = url.pathname + (url.pathname.endsWith('/') ? 'index.html' : '');
         const next = async () => {
           if (offline && asset === reviewPath) return new Response('',{status:503});
+          if (asset === corrupt) return new Response('invalid file');
           if (!fs.existsSync(root + asset)) return new Response('',{status:404});
           return new Response(fs.readFileSync(root + asset),{headers:{'Content-Type':(mime[path.extname(asset)]||'application/octet-stream')+'; charset=utf-8'}});
         };
@@ -81,13 +82,60 @@ async function run() {
       await page.locator('#ddg-program-update a[href*="/private/data/"]').click();
       await page.locator('#bRaw').click();
       assert.ok((await page.locator('#out').innerText()).includes(d.revision));
+      assert.ok((await page.locator('.ds-link.active .sz').textContent()).includes(d.reviewed_on));
+      await page.locator('#filter').fill(d.revision);
+      assert.ok((await page.locator('#out').innerText()).includes(d.revision));
+      assert.equal((await page.locator('#out').innerText()).trim().split('\n').length,1);
+      await page.locator('#filter').fill('');
+      assert.equal(JSON.parse(await page.locator('#out').innerText()).revision,d.revision);
+      await page.getByText('File verified',{exact:true}).waitFor();
+      const [download] = await Promise.all([page.waitForEvent('download'),page.locator('#reader a[download]').click()]);
+      // Chromium sends file transfers outside the in-memory route handler.
+      assert.equal(download.suggestedFilename(),path.basename(reviewPath));
       await capture('data');
       for(const sub of ['supply-web','components-bom','drone-config']) {
         const response=await page.goto(site+'/private/'+sub+'/');
         assert.equal(response.headers()['cache-control'],'no-store');
         assert.match(response.headers()['x-robots-tag'],/noindex/);
         await page.locator('#ddg-program-update a').first().waitFor();
+        if(sub==='components-bom'){
+          await page.locator('#cards .card table').first().waitFor();
+          await capture('components');
+          await page.locator('#showgaps').check();
+          assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        }
+        if(sub==='drone-config'){
+          await page.locator('#seg-prop button').first().waitFor();
+          await page.locator('#budget').fill('0');
+          await page.locator('#go').click();
+          const selectedFrame=await page.locator('#results tbody tr:first-child .pname b').innerText();
+          assert.match(selectedFrame,/\bframe(?:s|set)?\b/i);
+          assert.doesNotMatch(selectedFrame,/\b(guards?|plates?|walls?|adapters?)\b/i);
+          await page.locator('#budget-status').waitFor();
+          assert.match(await page.locator('#budget-status').innerText(),/Over budget|Budget unverified/);
+          assert.equal(await page.locator('#send').isEnabled(),false);
+          assert.equal(await page.locator('#results .alert.ok:visible').count(),0);
+          await page.locator('#budget').fill('');
+          assert.equal(await page.locator('#send').isEnabled(),true);
+          await page.locator('#ndaa').check();
+          assert.equal(await page.locator('#results .pname:not(:has(.tag.ndaa))').count(),0);
+          await page.locator('#ndaa').uncheck();
+          await capture('configurator');
+        }
       }
+      await page.goto(site+'/private/models/');
+      await page.locator('#verify-files').click();
+      const packages=await page.locator('#bundles a[download]').count();
+      await page.getByText(new RegExp(packages+' of '+packages+' downloads verified')).waitFor({timeout:20000});
+      await capture('downloads');
+      const link=page.locator('#bundles a[download]').first();
+      corrupt=await link.getAttribute('href');
+      await page.locator('#verify-files').click();
+      await page.getByText(/File mismatch for/).waitFor();
+      corrupt=reviewPath;
+      await page.goto(site+'/private/data/#ddg-review.json');
+      await page.getByText(/file differs from this release/).waitFor();
+      corrupt='';
       offline=true;
       await page.goto(site+'/private/ddg/#g25');
       await page.getByText('Review unavailable. Reload to retry.',{exact:true}).filter({visible:true}).waitFor();
