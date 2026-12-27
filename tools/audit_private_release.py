@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fail a deployment when the gated workspace is incomplete or contradictory."""
 
+import gzip
 import json
 import hashlib
 import re
@@ -100,8 +101,12 @@ def main():
     assert (BUILD / "dossiers/ddg-program-update.md").stat().st_size
     assert not list(p for p in BUILD.parent.rglob("ddg-review.json") if BUILD not in p.parents)
     assert not list(p for p in BUILD.parent.rglob("ddg-program-update.md") if BUILD not in p.parents)
-    for file in ("sitemap.xml", "research_index.json", "build-manifest.json"):
-        public = (BUILD.parent / file).read_text()
+    for file in ("sitemap.xml", "sitemap-patterns.xml", "research_index.json", "build-manifest.json"):
+        path = BUILD.parent / file
+        if file == "research_index.json" and not path.exists():
+            public = gzip.decompress(path.with_suffix(".json.gzip").read_bytes()).decode()
+        else:
+            public = path.read_text()
         assert "ddg-review.json" not in public and "ddg-program-update.md" not in public, file
     assert phase3["program_update"]["revision"] == update["revision"]
     assert phase3["program_status"]["final_rfs_published"] is True

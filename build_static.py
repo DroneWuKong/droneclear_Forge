@@ -3150,6 +3150,10 @@ def main():
                     'inputs':inputs, 'external_inputs':external_inputs, 'artifacts':artifacts}
         (destination/'build-manifest.json').write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
         validate_pages_asset_sizes(destination)
+        if args.include_private:
+            from tools.private_boundary import check_private_boundary
+            check_private_boundary(destination, PUBLIC_MODEL_RELEASES)
+            print('Gated file and private review checks passed for public output')
 
 if __name__ == '__main__':
     main()

@@ -1,6 +1,8 @@
 import hashlib
+import gzip
 import importlib.util
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -16,6 +18,42 @@ def put(root, path, value):
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(value), encoding='utf-8')
+
+
+def test_private_boundary_includes_renamed_and_compressed_files(tmp_path):
+    from tools.private_boundary import check_private_boundary
+
+    note = 'Synthetic evidence for testing a private review disclosure that must stay gated.'
+    put(tmp_path, 'private/data/ddg-review.json',
+        {'revision': 'synthetic-revision', 'disclosures': [{'note': note}]})
+    put(tmp_path, '_routes.json', {'include': ['/private/*'], 'exclude': ['/static/*']})
+    dossier = tmp_path / 'private/brief.md'
+    dossier.write_text('Synthetic private brief')
+    shared = tmp_path / 'private/shared.txt'
+    shared.write_text('Published labels')
+    approved = [{'files': [{'path': 'shared.txt', 'sha256': hashlib.sha256(shared.read_bytes()).hexdigest()}],
+                 'package': 'preview.zip'}]
+    public = tmp_path / 'models/files'
+    public.mkdir(parents=True)
+    (public / shared.name).write_bytes(shared.read_bytes())
+    with zipfile.ZipFile(public / 'preview.zip', 'w') as archive:
+        archive.write(shared, shared.name)
+    check_private_boundary(tmp_path, approved)
+    for name, data in [('copy.txt', dossier.read_bytes()), ('other.txt', shared.read_bytes()),
+                       ('search.json.gzip', gzip.compress(json.dumps([note]).encode())),
+                       ('data.js', b'var revision = "synthetic-revision";')]:
+        path = tmp_path / name
+        path.write_bytes(data)
+        with pytest.raises(ValueError, match='public output'):
+            check_private_boundary(tmp_path, approved)
+        path.unlink()
+    with zipfile.ZipFile(public / 'preview.zip', 'a') as archive:
+        archive.write(dossier, 'other.txt')
+    with pytest.raises(ValueError, match='public output'):
+        check_private_boundary(tmp_path, approved)
+    put(tmp_path, '_routes.json', {'include': ['/private/*'], 'exclude': ['/private/data/*']})
+    with pytest.raises(ValueError, match='authentication'):
+        check_private_boundary(tmp_path, approved)
 
 
 @pytest.fixture
