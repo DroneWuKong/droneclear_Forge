@@ -242,15 +242,17 @@ const repeatedOffers = [
   }
 ];
 
-// The retailer also files these complete assemblies under a second category.
+// The retailer also lists these complete assemblies in other categories.
 // A matching name alone must never transfer a measurement to another revision.
 const assemblyAliases = [
+  {primary:'STK-1075', alias:'VTX-1093', directory:'fpv/video-transmitters', oldGrams:7, requireImage:true},
+  {primary:'STK-1075', alias:'ESC-1086', directory:'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', oldGrams:11, requireImage:true},
   {primary:'FC-1073', alias:'VTX-1029', directory:'fpv/video-transmitters', oldGrams:3},
   {primary:'VTX-1071', alias:'RCV-1098', directory:'radios/receivers'}
 ];
 
 function linkAssemblies(index) {
-  for (const {primary,alias,directory,oldGrams} of assemblyAliases) {
+  for (const {primary,alias,directory,oldGrams,requireImage} of assemblyAliases) {
     const main=index.get(primary), other=index.get(alias);
     const review=main?.catalog_review?.weight_g;
     const codes=main?.catalog_identifiers;
@@ -260,6 +262,7 @@ function linkAssemblies(index) {
         main.weight_g !== reconciliation.parts[primary].weight_g.value) continue;
     const link='https://www.getfpv.com/'+directory+'/'+codes.listing.split('/').pop();
     const {manufacturer} = reconciliation.parts[primary].identifiers.expected;
+    if (requireImage && (!main.image_file || main.image_file !== other.image_file)) continue;
     if ((other.link || other.url) !== link || other.catalog_conflicts?.weight_g ||
         (other.imu && other.imu !== main.imu) ||
         !identifyProduct(other,{...codes,expected:{manufacturer}})) continue;
@@ -272,7 +275,7 @@ function linkAssemblies(index) {
       if (main.catalog_references) other.catalog_references=[...main.catalog_references];
     }
     if (other.weight_g !== main.weight_g || other.schema_data?.weight_g !== main.weight_g) continue;
-    main.catalog_same_product = {pid:alias};
+    main.catalog_same_product ??= {pid:alias};
     other.catalog_same_product = {pid:primary};
   }
 }
@@ -281,7 +284,6 @@ function linkAssemblies(index) {
 // Check both IDs and the archived SKU before excluding that reading from totals.
 const unverifiedListings = [
   ['FC-1296', 'ESC-1080', '14596', 'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', 15],
-  ['STK-1075', 'ESC-1086', '143014', 'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', 11],
   ['FC-1312', 'ESC-1101', '13178', 'electronics/electronic-speed-controllers-esc/4-in-1-esc-s', 13],
   ['FRM-1027', 'FRM-1355', '21678', 'multi-rotor-frames/6-quad-frames', 96],
   ['FRM-1029', 'FRM-1357', '21676', 'multi-rotor-frames/6-quad-frames', 108],
@@ -296,8 +298,7 @@ const unverifiedListings = [
   ['FRM-1312', 'FRM-1480', '8865', 'multi-rotor-frames/6-quad-frames', 90],
   ['FC-1318', 'GPS-1060', '12067', 'electronics/flight-controllers/fc-with-gps', 12],
   ['FC-1336', 'GPS-1061', '10771', 'electronics/flight-controllers/fc-with-gps', 14],
-  ['FC-1396', 'GPS-1072', '8185', 'electronics/flight-controllers/fc-with-gps', 1],
-  ['STK-1075', 'VTX-1093', '143014', 'fpv/video-transmitters', 7]
+  ['FC-1396', 'GPS-1072', '8185', 'electronics/flight-controllers/fc-with-gps', 1]
 ];
 
 function reviewRepeatedWeights(index) {

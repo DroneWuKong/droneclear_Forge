@@ -1984,3 +1984,52 @@ test('Chimera5 DC assembled mass and measurements apply only to the original kit
     assert.equal(other.motor_mount_hole_spacing_mm, 16);
   }
 });
+
+test('Blade kit totals distinguish the original digital and analog boards', () => {
+  for (const [pid, grams] of [['STK-1048', 26], ['STK-1075', 36]]) {
+    const [part] = staged(input(pid));
+    assert.equal(values.weight(part), grams);
+    assert.equal(part.schema_data.weight_g, grams);
+    assert.equal(part.imu, 'MPU6000');
+    assert.deepEqual(part.catalog_review.weight_g.prior, [22,21]);
+    assert.equal(part.catalog_conflicts, undefined);
+    assert.equal(part.catalog_identifiers.sku, parts[pid].identifiers.sku);
+    assert.equal(part.catalog_identifiers.gtin, parts[pid].identifiers.gtin);
+    assert.ok(part.catalog_references.includes(parts[pid].listing));
+    assert.match(part.catalog_review.weight_g.note, /Kit|boards|combo/i);
+    for (const drift of [{sku:'OTHER'}, {gtin:'111111111111'}, {name:part.name+' V2'},
+      {description:'Later board'}, {imu:'BMI270'}, {compatibility:{imu:'BMI270'}},
+      {continuous_current_per_motor_a:45}, {mounting_pattern_mm:20}]) {
+      const [unknown] = staged(input(pid,drift));
+      assert.equal(values.weight(unknown), null);
+      assert.deepEqual(unknown.catalog_conflicts.weight_g, [22,21]);
+      assert.equal(unknown.imu, drift.imu ?? 'ICM42688P');
+    }
+  }
+});
+
+test('the four-board combo keeps the same mass under both matching category listings', () => {
+  const original = input('STK-1075',{image_file:'combo.jpg'});
+  const {name, manufacturer, description, image_file} = original;
+  const secondary = (pid,dir,grams) => ({
+    pid, name, manufacturer, description, image_file, weight_g:grams, schema_data:{weight_g:grams},
+    price_usd:47, approx_price:47, link:'https://www.getfpv.com/'+dir+'/'+original.link.split('/').pop()
+  });
+  const esc = secondary('ESC-1086','electronics/electronic-speed-controllers-esc/4-in-1-esc-s',11);
+  const video = secondary('VTX-1093','fpv/video-transmitters',7);
+  const [main, speed, transmitter] = staged(structuredClone(original),structuredClone(esc),structuredClone(video));
+  for (const [item, old] of [[speed,11],[transmitter,7]]) {
+    assert.equal(item.catalog_same_product.pid,main.pid);
+    assert.equal(values.weight(item),36);
+    assert.equal(item.schema_data.weight_g,36);
+    assert.deepEqual(item.catalog_review.weight_g.prior,[old]);
+    assert.equal(item.catalog_review.weight_g.source,main.catalog_review.weight_g.source);
+    assert.deepEqual(item.catalog_references,main.catalog_references);
+    assert.equal(item.price_usd,47);
+  }
+  for (const change of [{sku:'OTHER'}, {image_file:'unrelated'}, {name:name+' V2'}, {description:'other'}]) {
+    const [,different] = staged(structuredClone(original),{...structuredClone(esc), ...change});
+    assert.equal(values.weight(different),11);
+    assert.equal(different.catalog_same_product,undefined);
+  }
+});
