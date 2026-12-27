@@ -735,12 +735,26 @@ test('propulsion masses use the same assembly and units throughout the catalog',
 });
 
 test('propeller totals use one rotor at a time across retail pack sizes and materials', () => {
-  const byId = new Map(staged(...['PRP-1305','PRP-1353','PRP-1381','PRP-1417','PRP-1350',
+  const byId = new Map(staged(...['PRP-1171','PRP-1329','PRP-1341','PRP-1305','PRP-1353','PRP-1381','PRP-1417','PRP-1350',
     'PRP-1460','PRP-1319','PRP-1320','PRP-1458'].map(pid=>input(pid))).map(o=>[o.pid,o]));
   function mass(pid,qty) {
     return values.totals(values.rows([{pid,qty}],[byId.get(pid)])).weight;
   }
   assert.equal(values.weight(byId.get('PRP-1305')),null);
+  assert.equal(mass('PRP-1171',4),14.4);
+  assert.equal(byId.get('PRP-1171').catalog_identifiers.part_number,'PMPC5152');
+  for (const pid of ['PRP-1329','PRP-1341']) {
+    assert.equal(mass(pid,2),3.2);
+    assert.equal(byId.get(pid).hub_type,'standard');
+    assert.equal(values.weight(staged(input(pid,{description:'Counter-rotating glass fiber pair'}))[0]),null);
+  }
+  for (const id of ['PRP-1171','PRP-1329','PRP-1341']) {
+    for (const change of [{gtin:'900000000000'},{blade_count:3},{pitch_in:4},{mounting_hole_mm:4}]) {
+      const [other]=staged(input(id,change));
+      assert.equal(values.weight(other),null);
+      assert.deepEqual(other.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+    }
+  }
   assert.equal(mass('PRP-1353',4),16);
   assert.equal(mass('PRP-1381',4),11.28);
   assert.deepEqual(['PRP-1417','PRP-1350','PRP-1460'].map(pid=>mass(pid,1)),[3.4,5.3,3.2]);
