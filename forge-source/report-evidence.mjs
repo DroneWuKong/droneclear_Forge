@@ -32,6 +32,7 @@ function evidenceFrom(brief) {
   const digest = brief?.collector_evidence;
   if (!digest) return null;
   const rows = (items, key) => (Array.isArray(items) ? items : []).slice(0, 8).map(item => ({
+    first_collected_at: String(item.first_collected_at || '').slice(0, 10),
     date: String(item.pub_date || item.date || '').slice(0, 10),
     title: String(item[key] || '').slice(0, 240),
     url: String(item.url || '').slice(0, 2048),
@@ -43,6 +44,38 @@ function evidenceFrom(brief) {
     vendor_count: digest.vendor_count, reference_count: digest.reference_count };
 }
 
+const changes = new Set(['new', 'changed', 'escalated', 'deescalated', 'contradicted', 'resolved']);
+const rank = ['critical', 'high', 'warning', 'info', 'prediction', 'unknown'];
+
+function signal(f) {
+  const published = f.source_published_at?.slice(0, 10);
+  return {
+    id: String(f.id || '').slice(0, 100), severity: severity(f),
+    title: String(f.title || '').slice(0, 220), detail: String(f.detail || '').slice(0, 400),
+    change_kind: f.change_kind || 'baseline',
+    date: published || f.first_seen?.slice(0, 10) || null,
+    date_basis: published ? 'Published' : 'First indexed',
+    changed_at: f.changed_at?.slice(0, 10) || null,
+  };
+}
+
+function priority(a, b) {
+  return rank.indexOf(a.severity) - rank.indexOf(b.severity)
+    || (b.date || '').localeCompare(a.date || '') || a.id.localeCompare(b.id);
+}
+
+// A repeat crawl never promotes a standing flag through a linked headline.
+// Unflagged records need an original receipt in this UTC edition.
+function additions(evidence, edition, developments) {
+  const ids = new Set(developments.map(f => f.id).filter(Boolean));
+  const include = r => r.flag_id ? ids.has(r.flag_id)
+    : Boolean(edition && r.first_collected_at === edition && r.date && r.date <= edition);
+  return {
+    headlines: (evidence?.headlines || []).filter(include),
+    obligations: (evidence?.obligations || []).filter(include),
+  };
+}
+
 // The browser preview and the authorized report must use the same calculation.
 export function reportInputs(flags, brief) {
   if (!Array.isArray(flags)) throw new Error('Flag feed unavailable');
@@ -51,9 +84,16 @@ export function reportInputs(flags, brief) {
   for (const flag of flags) counts[severity(flag)]++;
   const current = flags.filter(f => f.evidence_window !== 'background');
   const entityScores = scoreEntities(current);
-  const critical = current.filter(f => severity(f) === 'critical').slice(0, 5)
-    .map(f => ({title: String(f.title || '').slice(0, 220), detail: String(f.detail || '').slice(0, 600),
-      date: f.evidence_date || f.source_published_at || null}));
-
-  return {evidence, counts, current, entityScores, critical};
+  const edition = brief?.date || brief?.generated_at?.slice(0, 10);
+  const developments = [], standingWatch = [];
+  for (const flag of current) {
+    const row = signal(flag);
+    const material = changes.has(row.change_kind) && (!edition || !row.changed_at || row.changed_at === edition);
+    (material ? developments : standingWatch).push(row);
+  }
+  developments.sort(priority);
+  standingWatch.sort(priority);
+  const newEvidence = additions(evidence, edition, developments);
+  const critical = [...developments, ...standingWatch].filter(f => f.severity === 'critical').slice(0, 5);
+  return {evidence, counts, current, entityScores, critical, developments, standingWatch, newEvidence, edition};
 }
