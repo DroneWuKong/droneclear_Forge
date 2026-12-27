@@ -1954,3 +1954,33 @@ test('DroneCore revisions keep stack, board and kit masses separate', () => {
     assert.equal(items[0].variant_ids, undefined);
   }
 });
+
+test('Chimera5 DC assembled mass and measurements apply only to the original kit', () => {
+  const pid = 'FRM-1181';
+  const prior = {fc_mounting_patterns_mm:[25.5,30.5], motor_mount_hole_spacing_mm:16};
+  const [frame] = staged(input(pid, {compatibility:structuredClone(prior)}));
+  assert.equal(values.weight(frame), 86.3);
+  assert.equal(frame.schema_data.weight_g, 86.3);
+  assert.deepEqual(frame.catalog_review.weight_g.prior, [75,91]);
+  assert.equal(frame.catalog_identifiers.sku, parts[pid].identifiers.sku);
+  assert.equal(frame.catalog_identifiers.gtin, parts[pid].identifiers.gtin);
+  assert.match(frame.catalog_review.weight_g.note, /Assembled frame only/);
+  assert.match(frame.catalog_review.weight_g.source, /aerial-shop/);
+  assert.ok(frame.catalog_references.some(url => url.includes('6sfull.cz/')));
+  assert.equal(frame.catalog_conflicts, undefined);
+  assert.equal(frame.wheelbase_mm, 219);
+  assert.deepEqual(frame.fc_mounting_patterns_mm, [20,25.5]);
+  assert.deepEqual(frame.compatibility.fc_mounting_patterns_mm, [20,25.5]);
+  assert.equal(frame.motor_mount_hole_spacing_mm, 12);
+  assert.equal(frame.compatibility.motor_mount_hole_spacing_mm, 12);
+  for (const changed of [{name:frame.name + ' V2'}, {sku:'ANOTHER'}, {gtin:'000000000000'},
+    {manufacturer:'other'}, {wheelbase_mm:235}, {arm_configuration:'squashed_x'},
+    {compatibility:{motor_mount_hole_spacing_mm:19}}, {schema_data:{weight_g:91,wheelbase_mm:235}}]) {
+    const [other] = staged(input(pid, changed));
+    assert.equal(values.weight(other), null);
+    assert.deepEqual(other.catalog_conflicts.weight_g, [75,91]);
+    assert.equal(other.wheelbase_mm, changed.wheelbase_mm ?? 220);
+    assert.deepEqual(other.fc_mounting_patterns_mm, prior.fc_mounting_patterns_mm);
+    assert.equal(other.motor_mount_hole_spacing_mm, 16);
+  }
+});
