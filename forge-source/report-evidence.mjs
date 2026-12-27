@@ -28,12 +28,19 @@ function scoreEntities(flags) {
   return [...map.values()];
 }
 
+function sourceDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value)) return null;
+  const day = value.slice(0, 10);
+  const parsed = Date.parse(day);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().startsWith(day) ? day : null;
+}
+
 function evidenceFrom(brief) {
   const digest = brief?.collector_evidence;
   if (!digest) return null;
   const rows = (items, key) => (Array.isArray(items) ? items : []).slice(0, 8).map(item => ({
     first_collected_at: String(item.first_collected_at || '').slice(0, 10),
-    date: String(item.pub_date || item.date || '').slice(0, 10),
+    date: sourceDay(key === 'title' ? item.pub_date : item.date),
     title: String(item[key] || '').slice(0, 240),
     url: String(item.url || '').slice(0, 2048),
     observation_id: String(item.observation_id || '').slice(0, 60),
@@ -48,12 +55,12 @@ const changes = new Set(['new', 'changed', 'escalated', 'deescalated', 'contradi
 const rank = ['critical', 'high', 'warning', 'info', 'prediction', 'unknown'];
 
 function signal(f) {
-  const published = f.source_published_at?.slice(0, 10);
+  const published = sourceDay(f.source_published_at);
   return {
     id: String(f.id || '').slice(0, 100), severity: severity(f),
     title: String(f.title || '').slice(0, 220), detail: String(f.detail || '').slice(0, 400),
     change_kind: f.change_kind || 'baseline',
-    date: published || f.first_seen?.slice(0, 10) || null,
+    date: published || sourceDay(f.first_seen),
     date_basis: published ? 'Published' : 'First indexed',
     changed_at: f.changed_at?.slice(0, 10) || null,
   };

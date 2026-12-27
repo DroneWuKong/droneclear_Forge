@@ -22,8 +22,12 @@ export default {
       if (limited) return limited;
       let upstream;
       try { upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(outbound), signal: AbortSignal.timeout(30000) }); }
-      catch { return json({ error: 'Provider unavailable' }, 502); }
-      return new Response(upstream.body, { status: upstream.status, headers: PROXY_HEADERS });
+      catch {
+        const failure = json({ error: 'Provider unavailable' }, 502);
+        failure.headers.set('X-Model-Upstream', 'claude');
+        return failure;
+      }
+      return new Response(upstream.body, { status: upstream.status, headers: { ...PROXY_HEADERS, 'X-Model-Upstream': 'claude' } });
     } catch (error) { return json({ error: error.message || 'Invalid request' }, 400); }
   },
 };

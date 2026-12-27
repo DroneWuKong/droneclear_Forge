@@ -476,7 +476,8 @@ try {
       link.href = item.url;
       link.style.color = 'var(--cyan)';
       link.textContent = item.title;
-      row.append(item.date + ' · ',link);
+      row.append((item.date ? (title === 'Publisher headlines' ? 'Published ' : 'Obligation ') + item.date
+        : 'Source date unavailable') + ' · ',link);
       panel.append(row);
     }
   }
@@ -528,7 +529,7 @@ async function generateReport() {
   const btn = document.getElementById('gen-btn');
   btn.disabled = true;
   btn.textContent = 'Generating…';
-  // Show status so user knows it's working (Claude synthesis can take 8-12s)
+  // A provider fallback can take longer than a single request.
   const statusEl = document.getElementById('gen-status');
   if (statusEl) { statusEl.textContent = 'Contacting PIE intelligence engine…'; statusEl.style.display = 'block'; }
 
@@ -555,7 +556,7 @@ async function generateReport() {
 
     if (!data.meta) {
       // Function returned an error object instead of report data
-      const msg = data.error || data.message || ('Server error ' + res.status);
+      const msg = data.error?.message || data.error || data.message || ('Server error ' + res.status);
       alert('Report generation failed: ' + msg);
       btn.disabled = false; btn.textContent = 'Generate Report →';
       return;
@@ -586,8 +587,8 @@ function renderReport(d) {
   const sections = [];
   const section = (name, content) => `<div class="r-section"><div class="r-section-title">${esc(name)}</div>${content}</div>`;
   const stats = [['Total flags', counts.total], ['Critical', counts.critical], ['High', counts.high], ['Warnings', counts.warning]];
-  const flags = (rows, showDetail = false) => rows.map(f =>
-    `<p><strong>${esc(f.title)}</strong>${showDetail && f.detail ? '<br>' + esc(f.detail) : ''}<br>${[f.severity, f.change_kind, f.date && f.date_basis + ' ' + f.date].filter(Boolean).map(esc).join(' · ')}</p>`).join('');
+  const flags = (rows, showDetail = false) => rows.map((f, i) =>
+    `<p><strong>${showDetail ? '[F' + (i+1) + '] ' : ''}${esc(f.title)}</strong>${showDetail && f.detail ? '<br>' + esc(f.detail) : ''}<br>${[f.severity, f.change_kind, f.date && f.date_basis + ' ' + f.date].filter(Boolean).map(esc).join(' · ')}</p>`).join('');
   sections.push(section('New developments', `<div class="r-exec"><p>${esc(text || 'Summary unavailable')}</p></div>`));
   const actions = Array.isArray(d.recommendations) ? d.recommendations.filter(r => typeof r === 'string') : [];
   if (actions.length) sections.push(section('Recommendations', actions.map(r => `<p>${esc(r)}</p>`).join('')));
@@ -595,8 +596,8 @@ function renderReport(d) {
   if (d.developments?.length) sections.push(section('New and changed flags', flags(d.developments, true)));
   if (sources) {
     for (const [label, rows] of [['Publisher headlines', sources.headlines], ['Federal obligations', sources.obligations]]) {
-      if (rows?.length) sections.push(section(label, rows.map(r =>
-        `<p>${esc(r.date)} · <a rel="noopener noreferrer" href="${esc(r.url)}">${esc(r.title)}</a></p>`).join('')));
+      if (rows?.length) sections.push(section(label, rows.map((r, i) =>
+        `<p>[${label === 'Publisher headlines' ? 'H' : 'A'}${i+1}] ${r.date ? (label === 'Publisher headlines' ? 'Published ' : 'Obligation ') + esc(r.date) : 'Source date unavailable'} · <a rel="noopener noreferrer" href="${esc(r.url)}">${esc(r.title)}</a></p>`).join('')));
     }
   }
   const watch = d.standing_watch ?? d.critical_flags ?? [];
@@ -607,7 +608,8 @@ function renderReport(d) {
   if (Number.isInteger(digest?.priced_count)) sections.push(section('Catalog observations',
     `<p>${digest.priced_count} priced records across ${esc(String(digest.vendor_count))} vendor catalogs. Collected through ${esc(digest.collected_at)}.</p>`));
   document.getElementById('report-doc').innerHTML = `<div class="r-header"><div class="r-title">${esc(m.title)}</div>
-    <div class="r-subtitle">${esc(m.subtitle)}</div><p>${esc(m.report_id)} · ${esc(m.generated)}</p></div>
+    <div class="r-subtitle">${esc(m.subtitle)}</div><p>${esc(m.report_id)} · Generated ${esc(m.generated)}</p>
+    <p>${m.provider ? esc(m.provider) + (m.fallback_reason ? ' fallback' : '') + (m.model ? ' · ' + esc(m.model) : '') : 'No AI synthesis'}</p></div>
     <div class="r-body">${sections.join('')}</div><div class="r-footer">UAS Patterns · Verify primary sources before acting.</div>`;
 }
 
