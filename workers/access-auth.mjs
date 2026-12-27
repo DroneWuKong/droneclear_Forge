@@ -18,7 +18,9 @@ export async function verifyAccessIdentity(token, env, fetcher = fetch, now = Da
     if (claims.iss !== `https://${team}` || !Array.isArray(claims.aud) || !claims.aud.includes(audience)) return null;
     if (!Number.isFinite(claims.exp) || claims.exp <= seconds || !Number.isFinite(claims.iat) || claims.iat > seconds + 60) return null;
     if (claims.nbf != null && (!Number.isFinite(claims.nbf) || claims.nbf > seconds + 60)) return null;
-    const response = await fetcher(`https://${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(5000), redirect: 'error' });
+    // This Pages runtime supports manual redirects. Reject 3xx below so keys
+    // can only come from the configured Access team.
+    const response = await fetcher(`https://${team}/cdn-cgi/access/certs`, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
     if (!response.ok) return null;
     const raw = await response.text();
     if (raw.length > 65536) return null;

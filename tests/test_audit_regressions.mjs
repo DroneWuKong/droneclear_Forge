@@ -62,6 +62,33 @@ test('Access verifies actual RSA signature, audience, issuer, time and key ident
   for (const header of [{ alg:'none' }, { kid:'unknown' }]) assert.equal(await verifyAccessToken(await token({},header),env,fetcher,now), false);
   const altered = (await token()).split('.'); altered[1] = encode({ iss:'https://audit.cloudflareaccess.com',aud:['audience'],iat:sec,exp:sec+9999 });
   assert.equal(await verifyAccessToken(altered.join('.'),env,fetcher,now), false);
+
+  // Node's fetch accepts options that older Pages compatibility dates reject.
+  // Exercise the default fetcher in workerd with a local certificate endpoint.
+  const { Miniflare, convertV4MiniflareOptions } = await import('miniflare');
+  const auth = fs.readFileSync(new URL('../workers/access-auth.mjs', import.meta.url), 'utf8');
+  const certs = 'https://audit.cloudflareaccess.com/cdn-cgi/access/certs';
+  const calls = [];
+  let redirect = false;
+  const runtime = new Miniflare(convertV4MiniflareOptions({
+    modules: true, compatibilityDate: '2026-05-03', bindings: env,
+    script: auth + `
+      export default { async fetch(request, env) {
+        return Response.json(await verifyAccessToken(request.headers.get('Cf-Access-Jwt-Assertion'), env));
+      } };`,
+    outboundService: async request => {
+      calls.push(request.url);
+      return redirect ? Response.redirect('https://unexpected.invalid/keys', 302) : fetcher();
+    },
+  }));
+  try {
+    const headers = { 'Cf-Access-Jwt-Assertion': await token() };
+    const check = async () => (await runtime.dispatchFetch('https://fixture.invalid/', { headers })).json();
+    assert.equal(await check(), true, 'valid signed identity must reach Pages');
+    redirect = true;
+    assert.equal(await check(), false, 'redirected certificates must be rejected');
+    assert.deepEqual(calls, [certs, certs], 'never follow redirects for signing keys');
+  } finally { await runtime.dispose(); }
 });
 const request = () => new Request('https://local.invalid/api/data?type=data_quality_score');
 const fresh = () => JSON.stringify({ generated_at: new Date().toISOString(), overall_score: 50 });
