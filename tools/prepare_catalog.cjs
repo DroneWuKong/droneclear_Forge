@@ -61,6 +61,7 @@ const reconciliation = require('./catalog_reconciliation.json');
 // One decision per field. Refuse stale observations independently, so a new
 // offer cannot invalidate an unrelated weight correction (or vice versa).
 const stalePhrases = new Map([
+  ['PROP-0008', ' and 3.4 kg'],
   ['CC-1021', ' (42g complete with board, antenna, and power)'],
   ['COMP-0011', ' at approximately 8g'],
   ['COMP-0007', ' Approximately 25g module weight.'],
@@ -138,6 +139,9 @@ function reconcile(p, additions) {
     const review = (p.catalog_review ??= {reviewed_on:reconciliation.reviewed_on});
     review[field] = {prior, source, note, status, reviewed_on:reconciliation.reviewed_on};
     if (field === 'weight_g') {
+      // The propulsion feed repeats the first disputed observation in kg.
+      // Keep the original grams in the review and publish a single mass.
+      if (p.weight_kg === prior[0] / 1000) p.weight_kg = value === null ? null : value / 1000;
       if (decision.sample) p.catalog_sample_mass = true;
       if (decision.revision) p.hardware_revision = decision.revision;
       if (entry.references) {

@@ -696,3 +696,40 @@ test('radio enclosures and the assembled Skynode have explicit mass boundaries',
   assert.match(items[4].catalog_review.weight_g.note,/excluding.*battery.*antenna/);
   assert.equal(values.weight(staged(input('IS-0004',{name:'Auterion Skynode X'}))[0]),null);
 });
+
+test('a known motor winding does not supply another winding or the shipping kit', () => {
+  const [toka,...small] = staged(input('MTR-1031'));
+  assert.deepEqual([toka,...small].map(values.weight),[null,20.8,null,20.8,20.8]);
+  for (const option of small.filter(p=>p.weight_g != null))
+    assert.ok(option.link.includes(option.kv+'KV_') || option.link.includes('-KV'+option.kv+'_'));
+  const [large,...windings] = staged(input('MTR-1152'));
+  assert.deepEqual([large,...windings].map(values.weight),[null,36,null,35,null]);
+  const [combo,low,high] = staged(input('MTR-1117'));
+  assert.deepEqual([combo,low,high].map(values.weight),[null,33.6,33.6]);
+  assert.match(low.catalog_review.weight_g.note,/eight motors/);
+  assert.equal(values.totals(values.rows([{pid:high.pid,qty:4}],[high])).weight,134.4);
+  const cyber = staged(input('MTR-1169'));
+  assert.deepEqual(cyber.map(values.weight),[31,31,31,31]);
+  assert.deepEqual(cyber.slice(1).map(p=>p.kv),[1777,1999,2555]);
+  assert.equal(cyber[0].kv,undefined);
+});
+
+test('propulsion masses use the same assembly and units throughout the catalog', () => {
+  for (const [pid,g] of [['PROP-0001',1450],['PROP-0003',7300],['PROP-0008',3402],
+    ['PROP-0009',7800],['PROP-0014',12700],['PROP-0016',null]]) {
+    const kg = parts[pid].weight_g.prior[0]/1000;
+    const [p] = staged(input(pid,{weight_kg:kg}));
+    assert.equal(p.weight_kg,g===null?null:g/1000);
+    assert.equal(p.schema_data.weight_g,g);
+    assert.equal(values.weight(p),g);
+    assert.equal(p.catalog_review.weight_g.prior[0],kg*1000);
+    assert.equal(staged(input(pid,{weight_kg:kg,name:'other model'}))[0].weight_kg,kg);
+  }
+  const [stack,hv,lv] = staged(input('PROP-0004',{weight_kg:2}));
+  assert.deepEqual([stack,hv,lv].map(values.weight),[null,2100,2150]);
+  assert.equal(stack.weight_kg,null);
+  const [rotor,xe,hc] = staged(input('PROP-0013',{weight_kg:15}));
+  assert.deepEqual([rotor,xe,hc].map(values.weight),[null,44500,38500]);
+  assert.equal(rotor.weight_kg,null);
+  assert.match(staged(input('PROP-0009'))[0].catalog_review.weight_g.note,/including the propeller/);
+});
