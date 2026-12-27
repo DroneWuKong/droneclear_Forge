@@ -33,6 +33,66 @@ async function boundedBytes(response, limit) {
   return bytes;
 }
 
+// A 60 MiB JSON string with a single non-Latin-1 character can consume
+// almost an entire isolate by itself. Hash the inflated bytes incrementally,
+// and hold only the current block of JSON text while materializing records.
+async function readResearchRows(response, metadata) {
+  const declared = response.headers.get('Content-Length');
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared)>KV_JSON_LIMITS.encoded)) {
+    await response.body?.cancel();
+    throw new Error('Research asset exceeds its transport limit');
+  }
+  const hash = new crypto.DigestStream('SHA-256');
+  const writer = hash.getWriter();
+  let encoded=0, decoded=0, header, carry='', lastBlock=false;
+  const decoder = new TextDecoder('utf-8',{fatal:true});
+  const reader = response.body.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      encoded+=chunk.byteLength;
+      if (encoded>KV_JSON_LIMITS.encoded) throw new Error('Research asset exceeds its transport limit');
+      controller.enqueue(chunk);
+    }
+  })).pipeThrough(new DecompressionStream('gzip')).getReader();
+  try {
+    while (true) {
+      const {value,done} = await reader.read();
+      if (done) break;
+      decoded+=value.byteLength;
+      if (decoded>metadata.uncompressed_bytes) throw new Error('Research decoded length exceeded');
+      await writer.write(value);
+      const lines = (carry+decoder.decode(value,{stream:true})).split('\n');
+      carry=lines.pop();
+      if (carry.length>2*1024*1024) throw new Error('Research block exceeds limit');
+      for (const line of lines) {
+        if (line.length>2*1024*1024) throw new Error('Research block exceeds limit');
+        if (!header) {
+          if (!line.endsWith('"records":[')) throw new Error('Invalid research header');
+          header=JSON.parse(line+']}');
+          if (!header.layout || !Array.isArray(header.records) || header.records.length) throw new Error('Invalid research index layout');
+          continue;
+        }
+        if (lastBlock) throw new Error('Missing research block separator');
+        const body=line.endsWith(',')?line.slice(0,-1):line;
+        const rows=JSON.parse('['+body+']');
+        if (!rows.length || rows.length>64) throw new Error('Invalid research block');
+        header.records.push(...rows);
+        lastBlock=!line.endsWith(',');
+      }
+    }
+    await writer.close();
+    const digest = Array.from(new Uint8Array(await hash.digest), n=>n.toString(16).padStart(2,'0')).join('');
+    if (decoded!==metadata.uncompressed_bytes || digest!==metadata.sha256)
+      throw new Error('Research asset integrity mismatch');
+    if (!header || carry+decoder.decode()!==']}' || !lastBlock)
+      throw new Error('Incomplete research asset');
+    return header;
+  } catch (error) {
+    await reader.cancel().catch(()=>{});
+    await writer.abort().catch(()=>{});
+    throw error;
+  } finally {reader.releaseLock();writer.releaseLock();}
+}
+
 async function readPagesStaticJSON(assets, requestUrl, gzipPath, metadataPath) {
   if (!assets) return null;
   const fetchAsset = async path => {
@@ -57,6 +117,11 @@ async function readPagesStaticJSON(assets, requestUrl, gzipPath, metadataPath) {
   if (coding && coding.toLowerCase() !== 'identity') {
     await response.body?.cancel();
     throw new Error('Research gzip asset must use identity HTTP content coding');
+  }
+  if (metadata.framing !== undefined) {
+    if (gzipPath !== RESEARCH_GZIP_PATH || metadata.framing !== 'research-rows-v1')
+      throw new Error('Unrecognized research framing');
+    return readResearchRows(response,metadata);
   }
   return decodeKVJSON(await boundedBytes(response, KV_JSON_LIMITS.encoded), metadata);
 }

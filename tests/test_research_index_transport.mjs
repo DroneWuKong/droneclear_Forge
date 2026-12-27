@@ -202,3 +202,26 @@ test('build accepts the same verified JSON from the compressed Pages publication
     assert.throws(()=>builder.buildResearchIndex(dir,options),/integrity/);
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+test('framed snapshots have integrity-checked, independently parseable row groups', async t => {
+  const input=fixture();
+  const data={...input,records:Array.from({length:129},(_,i)=>({...input.records[i%4],id:'R'+i}))};
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'research-rows-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const bytes=Buffer.byteLength(JSON.stringify(data));
+  const out=path.join(dir,'research_index.json');
+  builder.writeResearchIndex(data,out,{encoded:20000,decoded:bytes-1});
+  const manifest=JSON.parse(fs.readFileSync(path.join(dir,'research_index.metadata.json')));
+  const compressed=fs.readFileSync(out+'.gzip');
+  const raw=gunzipSync(compressed);
+  assert.equal(manifest.framing,'research-rows-v1');
+  assert.equal(manifest.uncompressed_bytes,raw.length);
+  assert.equal(manifest.sha256,createHash('sha256').update(raw).digest('hex'));
+  assert.deepEqual(ask.expandResearch(JSON.parse(raw)),data);
+  const blocks=raw.toString().split('\n');
+  assert.equal(blocks.pop(),']}');
+  assert.ok(blocks.shift().endsWith('"records":['));
+  assert.deepEqual(blocks.map(line=>JSON.parse('['+line.replace(/,$/,'')+']').length),[64,64,1]);
+  const binding=assets({metadata:JSON.stringify({...manifest,framing:'unsupported'}),gzip:compressed});
+  await assert.rejects(readResearchStaticJSON(binding,'https://site.test/api/data'),/framing/);
+});

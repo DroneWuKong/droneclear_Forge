@@ -120,8 +120,17 @@ function writeResearchIndex(index, output, limits = RESEARCH_LIMITS) {
   // Transport the complete existing search representation. No records or fields
   // are removed to fit the platform's per-asset limit.
   let raw = Buffer.from(JSON.stringify(index));
+  let framing;
   if (raw.length > limits.decoded && index.schema_version === 1 && Array.isArray(index.records)) {
-    raw = Buffer.from(JSON.stringify(ask.packResearch(index)));
+    // Keep a single valid JSON document for existing offline readers. Each
+    // bounded batch can be parsed separately in the Pages Worker.
+    const {records, ...header} = ask.packResearch(index);
+    const blocks = [];
+    for (let i=0; i<records.length; i+=64)
+      blocks.push(JSON.stringify(records.slice(i,i+64)).slice(1,-1));
+    const head = JSON.stringify({...header,records:[]}).slice(0,-2);
+    raw = Buffer.from(head+'\n'+blocks.join(',\n')+'\n]}');
+    framing = 'research-rows-v1';
   }
   if (raw.length > limits.decoded) throw new Error('Research index exceeds the 64 MiB decoded transport limit');
   const compressed = raw.length > limits.encoded ? zlib.gzipSync(raw, {level:6}) : null;
@@ -131,7 +140,7 @@ function writeResearchIndex(index, output, limits = RESEARCH_LIMITS) {
   fs.mkdirSync(path.dirname(output), {recursive:true});
   if (compressed) {
     const metadata = {schema:'kv-json-gzip-v1', encoding:'gzip', uncompressed_bytes:raw.length,
-      sha256:crypto.createHash('sha256').update(raw).digest('hex')};
+      sha256:crypto.createHash('sha256').update(raw).digest('hex'), ...(framing && {framing})};
     fs.writeFileSync(gzipPath, compressed);
     fs.writeFileSync(metadataPath, JSON.stringify(metadata));
     fs.rmSync(output, {force:true});

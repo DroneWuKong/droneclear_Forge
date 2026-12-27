@@ -483,6 +483,8 @@ export default {
         // legacy JSON can coexist after deployment and must not supersede it.
         const raw = await (isArticle ? readArticleStaticJSON : readResearchStaticJSON)(env.ASSETS, request.url);
         if (raw !== null) {
+          if (!isArticle && typeof raw === 'object')
+            return await serveParsed(raw, type, source, url.searchParams, null, env, context);
           const result = await candidate(raw, source);
           return result || rejected;
         }

@@ -35,6 +35,7 @@ test('workerd and real asset binding preserve an oversized research corpus and i
       assert.ok(Buffer.byteLength(JSON.stringify(index))>builder.RESEARCH_LIMITS.decoded);
       assert.ok(raw.length<=builder.RESEARCH_LIMITS.decoded);
       assert.ok(wire.layout);
+      assert.equal(metadata.framing,'research-rows-v1');
     }
     assert.ok(raw.length>25*1024*1024);
     assert.ok(compressed.length<=25*1024*1024);
@@ -42,7 +43,10 @@ test('workerd and real asset binding preserve an oversized research corpus and i
     assert.equal(createHash('sha256').update(raw).digest('hex'),metadata.sha256);
     const rebuilt=builder.buildResearchIndex(inputDir,{generatedAt:index.meta.generated_at,revision:index.meta.requested_publication_revision});
     assert.deepEqual(index,rebuilt);
-    const articles=JSON.parse(fs.readFileSync(path.join(inputDir,'intel_articles.json')));
+    const articleBytes=fs.existsSync(path.join(inputDir,'intel_articles.metadata.json'))
+      ? gunzipSync(fs.readFileSync(path.join(inputDir,'intel_articles.json.gzip')))
+      : fs.readFileSync(path.join(inputDir,'intel_articles.json'));
+    const articles=JSON.parse(articleBytes);
     // The established generator removes exact duplicate compact rows. Transport
     // preserves its entire output and every original source identity, including
     // source corpora that repeat an identical article more than once.
@@ -73,7 +77,7 @@ test('workerd and real asset binding preserve an oversized research corpus and i
     const last=index.records.filter(row=>row.type==='article').at(-1);
     const unavailablePolicy=await loadActiveRetrievalPolicy({},'research-index-v1');
     const policyContext={retrievalPolicy:unavailablePolicy.runtime,policyReceipt:unavailablePolicy.receipt};
-    for(const query of ['view=summary','q=Shahed&limit=7','record='+encodeURIComponent(ask.recordKey(last))]) {
+    for(const query of ['view=summary','record_type=article&scope=uas&limit=100&offset=0','q=Shahed&limit=7','record='+encodeURIComponent(ask.recordKey(last))]) {
       const response=await runtime.dispatchFetch('http://localhost/api/data?type=research_index&'+query);
       assert.equal(response.status,200);
       const payload=await response.json();
