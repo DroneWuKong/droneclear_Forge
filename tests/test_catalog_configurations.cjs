@@ -778,6 +778,7 @@ test('board weights stay tied to the selected controller, current and installati
     ['STK-1095',23.8,'M3','ICM42688P'],
     ['STK-1014',16.3,'M2','ICM42688'],
     ['STK-1015',24.9,'M3','ICM42688'],
+    ['STK-1018',21.3,undefined,'ICM42688'],
     ['STK-1023',13.2,'M2','MPU6000'],
     ['STK-1030',59,'M3','BMI270'],
     ['STK-1091',21.6,'M2','ICM42688P']
@@ -938,5 +939,39 @@ test('duplicate directory listings share the reviewed size choices without borro
     }
     const [,unmatched]=staged(input(pid,{...base,name:'new revision'}),structuredClone(sibling));
     assert.equal(unmatched.variant_ids,undefined);
+  }
+});
+
+test('Borg 60R stack uses the RX controller limits and checks the original two-board offer', () => {
+  const pid='STK-1018';
+  const compatibility={cell_count_min:3,cell_count_max:8,voltage_min_v:9,mounting_hole_size:'M2'};
+  const [kit]=staged(input(pid,{compatibility:{...compatibility}}));
+  assert.equal(kit.compatibility.cell_count_min,4);
+  assert.equal(kit.compatibility.voltage_min_v,12);
+  assert.equal(kit.compatibility.mounting_hole_size,undefined);
+  assert.equal(kit.is_aio,false);
+  assert.equal(kit.catalog_identifiers.sku,'23086');
+  for (const delta of [{gtin:'723326372897'},{is_aio:false},{compatibility:{...compatibility,cell_count_min:2}}]) {
+    const [changed]=staged(input(pid,delta));
+    assert.equal(values.weight(changed),null);
+    assert.equal(changed.imu,'BMI270');
+    assert.equal(changed.cell_count_min,3);
+  }
+});
+
+test('verified frame weights follow assembly hardware and exact stack spacing', () => {
+  const [frame,large]=staged(input('FRM-1247',{compatibility:{fc_mounting_patterns_mm:[25.5,30.5]}}),input('FRM-1450'));
+  assert.equal(values.weight(frame),59);
+  assert.deepEqual(frame.fc_mounting_patterns_mm,[20]);
+  assert.deepEqual(frame.compatibility.fc_mounting_patterns_mm,[20]);
+  assert.equal(values.weight(large),141);
+  const [other]=staged(input('FRM-1247',{fc_mounting_patterns_mm:[30.5]}));
+  assert.equal(values.weight(other),null);
+  for (const [id,grams] of [['FRM-1244',[45.9,41.8]],['FRM-1264',[55,60]]]) {
+    const [parent,a,b]=staged(input(id));
+    assert.equal(values.weight(parent),null);
+    assert.deepEqual([values.weight(a),values.weight(b)],grams);
+    assert.deepEqual(parent.variant_ids,[a.pid,b.pid]);
+    assert.deepEqual(parent.catalog_conflicts.weight_g,parts[id].weight_g.prior);
   }
 });
