@@ -924,16 +924,23 @@ test('a known motor winding does not supply another winding or the shipping kit'
 });
 
 test('propulsion masses use the same assembly and units throughout the catalog', () => {
-  for (const [pid,g] of [['PROP-0001',1450],['PROP-0003',7300],['PROP-0008',3402],
+  for (const [pid,g] of [['PROP-0001',1450],['PROP-0003',7300],
+    ['PROP-0005',1800],['PROP-0008',3402],
     ['PROP-0009',7800],['PROP-0014',12700],['PROP-0016',null]]) {
     const kg = parts[pid].weight_g.prior[0]/1000;
-    const [p] = staged(input(pid,{weight_kg:kg}));
+    const spec = parts[pid].identifiers?.expected;
+    const [p] = staged(input(pid,{...spec,weight_kg:kg}));
     assert.equal(p.weight_kg,g===null?null:g/1000);
     assert.equal(p.schema_data.weight_g,g);
     assert.equal(values.weight(p),g);
     assert.equal(p.catalog_review.weight_g.prior[0],kg*1000);
-    assert.equal(staged(input(pid,{weight_kg:kg,name:'other model'}))[0].weight_kg,kg);
+    assert.equal(staged(input(pid,{...spec,weight_kg:kg,name:'other model'}))[0].weight_kg,kg);
   }
+  const cell = 'PROP-0005';
+  const moduleSpec = parts[cell].identifiers.expected;
+  const [larger] = staged(input(cell,{...moduleSpec, power_output_w:1300, weight_kg:2.5}));
+  assert.equal(larger.weight_kg, 2.5);
+  assert.deepEqual(larger.catalog_conflicts.weight_g, parts[cell].weight_g.prior);
   const [stack,hv,lv] = staged(input('PROP-0004',{weight_kg:2}));
   assert.deepEqual([stack,hv,lv].map(values.weight),[null,2100,2150]);
   assert.equal(stack.weight_kg,null);
