@@ -9,7 +9,7 @@ const request = (body = {}, secret = 'test') => new Request('https://local.inval
 });
 test('reports share model authorization, bounded input and quota before provider spending', async () => {
   const old = globalThis.fetch; let calls = 0, reservations = 0, units = 0;
-  let allowed = true, status = 200, content = [{type:'text',text:'{"executive_summary":"Test report"}'}];
+  let allowed = true, status = 200, content = [{type:'text',text:'{"executive_summary":"Test report [F1]"}'}];
   globalThis.fetch = async (url, options) => {
     calls++; const body = JSON.parse(options.body);
     assert.equal(body.model, 'claude-sonnet-4-6'); assert.equal(body.max_tokens, 2048);
@@ -32,10 +32,10 @@ test('reports share model authorization, bounded input and quota before provider
     allowed=true;
     const success=await report.fetch(request({subject:'Test'}),env);
     assert.equal(success.status,200); assert.equal(success.headers.get('cache-control'),'no-store');
-    assert.equal((await success.json()).executive_summary,'Test report');
+    assert.equal((await success.json()).executive_summary,'Test report [F1 · Source date unavailable]');
     status=403;
     const denied=await report.fetch(request(),env);
-    assert.equal(denied.status,403); assert.equal((await denied.json()).error.message,'Provider account unavailable');
+    assert.equal(denied.status,503); assert.equal((await denied.json()).error,'No report provider is available.');
     status=200;
     for (const value of ['', '{}', '[]', 'null']) {
       content=[{type:'text',text:value}]; assert.equal((await report.fetch(request(),env)).status,502);
@@ -76,7 +76,7 @@ test('reports use canonical severity, separate background, deduplicate aliases a
   let prompt;
   globalThis.fetch=async (_,opts)=>{
     prompt=JSON.parse(opts.body).messages[0].content;
-    return Response.json({content:[{type:'text',text:'{"executive_summary":"Test"}'}]});
+    return Response.json({content:[{type:'text',text:'{"executive_summary":"Test [H1]"}'}]});
   };
   try {
     const response=await report.fetch(request(),env);
@@ -129,7 +129,100 @@ test('repeat crawls, baseline rows and unchanged linked headlines cannot re-ente
   assert.deepEqual(out.recommendations,[]);
   assert.equal(out.standing_watch[0].id,'standing');
   assert.deepEqual(out.new_evidence,{headlines:[],obligations:[]});
-  brief.collector_evidence.obligations.push({...item,program:'First receipt'});
+  brief.collector_evidence.obligations.push({...item,program:'First receipt',date:'2026-12-21'});
   assert.deepEqual(reportInputs(flags,brief).newEvidence.obligations.map(r=>r.title),['First receipt']);
   assert.equal(reportInputs(flags,{...brief,date:'2026-12-28'}).newEvidence.obligations.length,0);
+});
+
+function providerFixture() {
+  const date='2026-12-27';
+  const flags=[
+    {id:'correction',title:'Award estimate withdrawn',change_kind:'changed',changed_at:date,source_published_at:'2026-12-26'},
+    {id:'undated',title:'Undated alert',change_kind:'new',changed_at:date,first_seen:'2026-12-20',source_published_at:'2026-02-30'},
+  ];
+  const item={url:'https://publisher.example/record',first_collected_at:date};
+  const brief={date,collector_evidence:{
+    headlines:[{...item,title:'Exploratory talks',pub_date:'2026-12-23'}],
+    obligations:[{...item,program:'Sensor order',date:'2026-12-11'}],
+  }};
+  const budget={reservations:0,available:2};
+  const env={WINGMAN_PROXY_SECRET:'test',ANTHROPIC_API_KEY:'claude-test',GROQ_API_KEY:'groq-test',
+    PIE_OUTPUTS:{get:async k=>JSON.stringify(k==='flags'?flags:brief)},
+    MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>({allowed:++budget.reservations<=budget.available})})}};
+  return {env,budget};
+}
+
+const completion=JSON.stringify({executive_summary:'Correction [F1]. Talks [H1]. Order [A1].',recommendations:['Check [F2, H1].']});
+const claudeOK=(text=completion)=>Response.json({model:'claude-test',content:[{type:'text',text}]});
+const groqOK=(content=completion)=>Response.json({model:'groq-test',choices:[{finish_reason:'stop',message:{content}}]});
+
+test('Claude remains primary and dates come only from the cited record',async t=>{
+  const {env,budget}=providerFixture();
+  const calls=t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.match(url,/api.anthropic.com/);
+    assert.doesNotMatch(init.body,/2026-12-27|2026-12-20|changed_at|first_collected|first_seen|Edition/);
+    return claudeOK();
+  });
+  const response=await report.fetch(request(),env);
+  const result=await response.json();
+  assert.equal(result.meta.provider,'Claude');
+  assert.equal(result.meta.fallback_reason,null);
+  assert.equal(result.executive_summary,'Correction [F1 · Published 2026-12-26]. Talks [H1 · Published 2026-12-23]. Order [A1 · Obligation 2026-12-11].');
+  assert.match(result.recommendations[0],/F2 · Source date unavailable/);
+  assert.equal(budget.reservations,1);assert.equal(calls.mock.callCount(),1);
+});
+
+test('Groq recovers from Claude billing, outage, provider quota and invalid citations',async t=>{
+  for(const failure of [
+    ()=>Response.json({error:{message:'Your credit balance is too low'}},{status:400}),
+    ...[401,403,404,408,429,500,529].map(status=>()=>new Response('Unavailable',{status})),
+    ()=>{throw new Error('timeout')},()=>claudeOK('bad JSON'),()=>claudeOK('{"executive_summary":"Bad [F99]"}'),
+    ()=>claudeOK('{"executive_summary":"Published 2026-12-27 [F1]"}'),
+    ()=>claudeOK('{"executive_summary":"Published December 27 [F1]"}'),
+  ]){
+    const {env,budget}=providerFixture();
+    let first;
+    const calls=t.mock.method(globalThis,'fetch',async(url,init)=>{
+      if(url.includes('anthropic')){first=JSON.parse(init.body).messages;return failure()}
+      assert.match(url,/api.groq.com/);
+      assert.deepEqual(JSON.parse(init.body).messages,first);
+      assert.ok(!JSON.stringify(init).includes('claude-test'));
+      return groqOK();
+    });
+    const response=await report.fetch(request(),env);
+    const data=await response.json();
+    assert.equal(data.meta.provider,'Groq');assert.ok(data.meta.fallback_reason);
+    assert.match(data.executive_summary,/Published 2026-12-26/);
+    assert.equal(calls.mock.callCount(),2);assert.equal(budget.reservations,2);
+    calls.mock.restore();
+  }
+});
+
+test('Groq only when configured and authorized, with a second reservation after Claude fails',async t=>{
+  const {env,budget}=providerFixture();
+  const calls=t.mock.method(globalThis,'fetch',async url=>url.includes('anthropic')?new Response('',{status:529}):groqOK());
+  assert.equal((await report.fetch(request({},'wrong'),env)).status,401);
+  assert.equal((await report.fetch(request({subject:42}),env)).status,400);
+  budget.available=0;
+  assert.equal((await report.fetch(request(),env)).status,429);
+  assert.equal(calls.mock.callCount(),0);
+  budget.available=2;
+  assert.equal((await report.fetch(request(),env)).status,429);
+  assert.equal(calls.mock.callCount(),1);
+  budget.available=4;
+  const data=await (await report.fetch(request(),{...env,ANTHROPIC_API_KEY:null})).json();
+  assert.equal(data.meta.provider,'Groq');assert.equal(data.meta.fallback_reason,'not_configured');
+  assert.equal(calls.mock.callCount(),2);
+  assert.equal((await report.fetch(request(),{...env,ANTHROPIC_API_KEY:null,GROQ_API_KEY:null})).status,503);
+});
+
+test('never forward provider errors, uncited claims, or model-authored publication dates',async t=>{
+  const {env}=providerFixture();
+  const calls=t.mock.method(globalThis,'fetch',async url=>url.includes('anthropic')
+    ? new Response('private diagnostic',{status:500})
+    : groqOK('{"executive_summary":"Published 27 Dec 2026 [F1]"}'));
+  const response=await report.fetch(request(),env);
+  assert.equal(response.status,502);
+  assert.doesNotMatch(await response.text(),/private diagnostic|27 Dec/);
+  assert.equal(calls.mock.callCount(),2);
 });
