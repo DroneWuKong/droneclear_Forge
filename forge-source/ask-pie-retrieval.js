@@ -459,14 +459,29 @@
 
   // Large snapshots factor out only exact copies. Keep the record key readable
   // for source-version audits and use literal fallbacks for irregular rows.
-  const layout = 'shared-record-fields-v1';
+  const layout = 'shared-record-fields-v2';
+  // Normalized search contains only lowercase ASCII, digits and spaces. Use
+  // uppercase letters for exact repeated terms in the tail. Match the URL
+  // before its title slug; skip short fragments and preserve cut-off terms.
+  function shareSearchTail(tail, sourceUrl, summary, title) {
+    for (const [token, field] of [['U',sourceUrl],['S',summary],['T',title]]) {
+      const words=normalize(field);
+      if (words.length>=8) tail=tail.replaceAll(words, token);
+    }
+    return tail;
+  }
+
+  function restoreSearchTail(tail, sourceUrl, summary, title) {
+    return tail.replace(/[UST]/g, token=>normalize(token==='U' ? sourceUrl : token==='S' ? summary : title));
+  }
+
   function packResearch(index) {
     if (index.layout) throw new Error('Unexpected research record encoding');
     const records=index.records.map(row=>{
       if (!['article','supplier_offer','supplier_change'].includes(row.type)) return row;
       const {type,id,key,title,summary,date,source,sourceUrl,searchText,citations,...extra}=row;
       const prefix=normalize(title+' '+summary);
-      const shared=Boolean(prefix && searchText.startsWith(prefix));
+      const shared=Boolean(prefix && searchText.startsWith(prefix) && !/[^a-z0-9 ]/.test(searchText));
       if (extra.destination === recordUrl(row)) delete extra.destination;
       if (extra.datasetDestination === '') delete extra.datasetDestination;
       const only=citations.length===1 && citations[0];
@@ -476,22 +491,24 @@
       // The suffix starts at a character boundary, even when a term was cut
       // by the indexer's existing search limit. No additional truncation.
       return {type,id,key,fields:[title,summary,date,source,sourceUrl,shared,
-        shared ? searchText.slice(prefix.length) : searchText,common ? only.kind : citations,extra]};
+        shared ? shareSearchTail(searchText.slice(prefix.length),sourceUrl,summary,title) : searchText,
+        common ? only.kind : citations,extra]};
     });
     return {...index,layout,records};
   }
 
   function expandResearch(index) {
     if (!index?.layout) return index;
-    if (index.layout!==layout || !Array.isArray(index.records)) throw new Error('Unsupported research layout');
+    if (![layout,'shared-record-fields-v1'].includes(index.layout) || !Array.isArray(index.records)) throw new Error('Unsupported research layout');
     const records=index.records.map(row=>{
       if (!Array.isArray(row.fields)) return row;
       const {type,id,key}=row;
       const [title,summary,date,source,sourceUrl,shared,suffix,refs,extra]=row.fields;
       const citations=typeof refs==='string'
         ? [{url:sourceUrl,title,source:type==='article'?source:'',date,kind:refs}] : refs;
+      const tail=shared && index.layout===layout ? restoreSearchTail(suffix,sourceUrl,summary,title) : suffix;
       return {type,id,key,title,summary,date,source,sourceUrl,destination:recordUrl(row),
-        datasetDestination:'',searchText:shared ? normalize(title+' '+summary)+suffix : suffix,citations,...extra};
+        datasetDestination:'',searchText:shared ? normalize(title+' '+summary)+tail : tail,citations,...extra};
     });
     const {layout:ignored,...snapshot}=index;
     return {...snapshot,records};
