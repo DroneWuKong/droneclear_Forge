@@ -316,7 +316,9 @@ test('feed corrections update nested compatibility and installed quantities', ()
   assert.equal(b.compatibility.mounting_pattern_mm,undefined);
   assert.deepEqual(b.compatibility._compat_hard,['imu']);
   assert.deepEqual(frame.variant_ids,[bare.pid,printed.pid]);
-  assert.equal(values.weight(frame),null);
+  assert.equal(values.weight(frame),157);
+  assert.equal(values.weight(frame),values.weight(printed));
+  assert.equal(values.weight(staged(input('FRM-1107',{sku:'unverified'}))[0]),null);
   assert.equal(values.weight(printed)-values.weight(bare),27);
   const rows=values.rows([{pid:printed.pid,qty:1},{pid:p.pid,qty:4}],[printed,p]);
   assert.equal(values.totals(rows).weight,171);
@@ -1176,7 +1178,12 @@ test('listed kits use the documented assembly and keep alternative builds availa
     ['FRM-1342', 'STEEL', 125, 115],
     ['FRM-1264', 'MOUNT', 60, 55],
     ['FRM-1036', 'STD', 129, 119],
-    ['FC-1160', 'A-LEGACY', 39.2, 42.4]
+    ['FC-1160', 'A-LEGACY', 39.2, 42.4],
+    ['FRM-1025', 'CANOPY', 107, 128],
+    ['FRM-1107', 'TPU', 157, 130],
+    ['RCV-1034', 'ANT', 50, 40.5],
+    ['RCV-1035', 'ANT', 48, 39],
+    ['VTX-1009', 'FAN', 30, 25]
   ];
   for (const [pid, option, grams, alternate] of cases) {
     const entry = parts[pid];
@@ -1197,5 +1204,33 @@ test('listed kits use the documented assembly and keep alternative builds availa
       assert.ok(unmatched.catalog_conflicts.weight_g);
       assert.equal(unmatched.variant_ids, undefined);
     }
+  }
+});
+
+test('a changed product photo invalidates the reviewed accessory set', () => {
+  for (const pid of ['FRM-1025','FRM-1107','RCV-1034','RCV-1035','VTX-1009']) {
+    const [changed] = staged(input(pid,{image_file:'replacement.jpg'}));
+    assert.equal(values.weight(changed), null);
+    assert.deepEqual(changed.catalog_conflicts.weight_g, parts[pid].weight_g.prior);
+    assert.equal(changed.variant_ids, undefined);
+  }
+});
+
+test('the PA01 target identifies the complete handset without its two cells', () => {
+  const id = 'TX-MAFIA-FLYSKY-pa01';
+  const [unit] = staged(input(id));
+  assert.equal(values.weight(unit),343);
+  assert.equal(unit.schema_data.weight_g,343);
+  assert.equal(unit.catalog_hardware.kind,'product');
+  assert.equal(unit.catalog_hardware.target,'flysky.tx_2400.pa01');
+  assert.match(unit.catalog_hardware.model,/FS102/);
+  assert.match(unit.catalog_hardware.official,/ExpressLRS/);
+  assert.deepEqual(unit.catalog_review.weight_g.prior,[800,348]);
+  assert.match(values.weightNote(unit),/18650/);
+  for (const key of ['firmware','layout_file','lua_name','platform','freq_band_raw','category']) {
+    const [changed] = staged(input(id,{[key]:'another revision'}));
+    assert.equal(values.weight(changed), null);
+    assert.deepEqual(changed.catalog_conflicts.weight_g, [800,348]);
+    assert.equal(changed.catalog_hardware,undefined);
   }
 });
