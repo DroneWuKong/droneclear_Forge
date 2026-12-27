@@ -452,7 +452,49 @@
       || left.ranking.incumbentPosition - right.ranking.incumbentPosition
       || recordKey(left.record).localeCompare(recordKey(right.record)));
   }
+
+  // Large snapshots factor out only exact copies. Keep the record key readable
+  // for source-version audits and use literal fallbacks for irregular rows.
+  const layout = 'shared-record-fields-v1';
+  function packResearch(index) {
+    if (index.layout) throw new Error('Unexpected research record encoding');
+    const records=index.records.map(row=>{
+      if (!['article','supplier_offer','supplier_change'].includes(row.type)) return row;
+      const {type,id,key,title,summary,date,source,sourceUrl,searchText,citations,...extra}=row;
+      const prefix=normalize(title+' '+summary);
+      const shared=Boolean(prefix && searchText.startsWith(prefix));
+      if (extra.destination === recordUrl(row)) delete extra.destination;
+      if (extra.datasetDestination === '') delete extra.datasetDestination;
+      const only=citations.length===1 && citations[0];
+      const common=only && only.url===sourceUrl && only.title===title && only.date===date
+        && only.source===(type==='article' ? source : '') && typeof only.kind==='string'
+        && Object.keys(only).length===5;
+      // The suffix starts at a character boundary, even when a term was cut
+      // by the indexer's existing search limit. No additional truncation.
+      return {type,id,key,fields:[title,summary,date,source,sourceUrl,shared,
+        shared ? searchText.slice(prefix.length) : searchText,common ? only.kind : citations,extra]};
+    });
+    return {...index,layout,records};
+  }
+
+  function expandResearch(index) {
+    if (!index?.layout) return index;
+    if (index.layout!==layout || !Array.isArray(index.records)) throw new Error('Unsupported research layout');
+    const records=index.records.map(row=>{
+      if (!Array.isArray(row.fields)) return row;
+      const {type,id,key}=row;
+      const [title,summary,date,source,sourceUrl,shared,suffix,refs,extra]=row.fields;
+      const citations=typeof refs==='string'
+        ? [{url:sourceUrl,title,source:type==='article'?source:'',date,kind:refs}] : refs;
+      return {type,id,key,title,summary,date,source,sourceUrl,destination:recordUrl(row),
+        datasetDestination:'',searchText:shared ? normalize(title+' '+summary)+suffix : suffix,citations,...extra};
+    });
+    const {layout:ignored,...snapshot}=index;
+    return {...snapshot,records};
+  }
+
   function projectResearch(index, params, policyContext) {
+    index = expandResearch(index);
     if (!index || index.schema_version !== 1 || !Array.isArray(index.records)) throw new Error('Research index missing or incompatible');
     const query = text(params.get('q')).slice(0, 240);
     const type = text(params.get('record_type'));
@@ -1012,6 +1054,7 @@
     STOPWORDS, TYPE_ORDER, text, normalize, termPattern, queryTerms, safeHttpUrl, parseDate, canonicalArticleSource,
     normalizeCitation, dedupeCitations, citationsFromFlag, citationsFromActor, citationsFromTtp,
     articleRecords, flagRecords, actorRecords, ttpRecords, buildCorpus, scoreRecord, rankEvidence, applyRetrievalPolicyPage,
+    packResearch, expandResearch,
     evidencePacket, coverageFacts, htmlEscape, stableId, genericRecords, supplierRecords, compactRecord, recordKey, recordUrl, projectResearch, publicRecord, isUasArticle, sourceDateStatus, citationNumbers, renderResult, renderCitation, researchRequest, feedbackPayload, submitFeedback, fetchShadowStatus, shadowObservationPayload, submitShadowObservation, savedPacket, readSaved, writeSaved, boot
   };
 });

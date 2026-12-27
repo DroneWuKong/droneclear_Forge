@@ -60,6 +60,29 @@ test('generator selects lossless gzip, removes stale format, and preserves all s
   } finally {fs.rmSync(data.dir,{recursive:true,force:true});}
 });
 
+test('expanding shared fields restores merchant detail, search order and original citations exactly',()=>{
+  const data=fixture();
+  const input=ask.supplierRecords({suppliers:[{id:'S',name:'Store'}]}, {offers:[{
+    supplier_id:'S',offer_id:'SO-CARDS',identity:{name:'Più & portée',sku:'JON-509'},
+    price:{amount:'32',currency:'EUR'},availability:{status:'preorder'},
+    observed_at:'2026-12-26',expires_at:'2026-12-29',source_url:'https://shop.test/it/offer'
+  }]}, {changes:[]}).map(ask.compactRecord);
+  data.records.push(...input);
+  data.records[0].citations[0].title='Different source headline';
+  data.records[1].searchText='alternate searchable words';
+  data.records[2].citations.push({...data.records[2].citations[0],url:'https://second.test/'});
+  const expected=JSON.parse(JSON.stringify(data));
+  const wire=JSON.parse(JSON.stringify(ask.packResearch(data)));
+  assert.ok(JSON.stringify(wire).length<JSON.stringify(expected).length);
+  assert.deepEqual(ask.expandResearch(wire),expected);
+  for(const q of ['q=JON-509','record=supplier_offer:SO-CARDS','view=summary','q=Shahed','q=alternate']){
+    const params=new URLSearchParams(q);
+    assert.deepEqual(ask.projectResearch(wire,params),ask.projectResearch(expected,params));
+  }
+  assert.deepEqual(ask.expandResearch(wire),expected);
+  assert.throws(()=>ask.expandResearch({...wire,layout:'other'}),/layout/);
+});
+
 test('legacy plain index retains its API shape after confirming the manifest is absent',async()=>{
   const index=fixture();let calls=0;
   const response=await worker.fetch(new Request('https://site.test/api/data?type=research_index&q=Shahed'),{ASSETS:{fetch:async request=>{

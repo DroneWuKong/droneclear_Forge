@@ -119,7 +119,10 @@ const RESEARCH_LIMITS = Object.freeze({encoded:25*1024*1024, decoded:64*1024*102
 function writeResearchIndex(index, output, limits = RESEARCH_LIMITS) {
   // Transport the complete existing search representation. No records or fields
   // are removed to fit the platform's per-asset limit.
-  const raw = Buffer.from(JSON.stringify(index));
+  let raw = Buffer.from(JSON.stringify(index));
+  if (raw.length > limits.decoded && index.schema_version === 1 && Array.isArray(index.records)) {
+    raw = Buffer.from(JSON.stringify(ask.packResearch(index)));
+  }
   if (raw.length > limits.decoded) throw new Error('Research index exceeds the 64 MiB decoded transport limit');
   const compressed = raw.length > limits.encoded ? zlib.gzipSync(raw, {level:6}) : null;
   if (compressed && compressed.length > limits.encoded) throw new Error('Compressed research index exceeds the Pages asset limit');
