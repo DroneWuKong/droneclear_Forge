@@ -3,6 +3,50 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
+async function checkAccessDrafts(page, db, origin) {
+  const {handleEcosystemRequest} = await import('../workers/ecosystem-api.mjs');
+  const identity = {subject:'portal-fixture',email:'fixture@example.invalid'};
+  const workspace = 'test-catalog';
+  const api = '/api/ecosystem/v1';
+  const env = {ECOSYSTEM_DB:db};
+  const owned = origin+api+'/organizations/'+workspace;
+  await db.prepare("INSERT INTO ecosystem_organizations VALUES (?, 'Fixture', 'HYBRID', 1)").bind(workspace).run();
+  await db.prepare("INSERT INTO ecosystem_memberships VALUES (?, ?, ?, 'ADMIN', 'ACTIVE', 1)")
+    .bind(workspace,identity.subject,identity.email).run();
+  await page.route(origin+'/private/catalog/',route=>route.fulfill({
+    path:path.resolve(__dirname,'../forge-source/private/catalog.html'),contentType:'text/html',
+  }));
+  await page.route(origin+'/private'+api+'/**',async route=>{
+    const req=route.request();
+    const response=await handleEcosystemRequest(new Request(req.url().replace('/private/','/'),{
+      method:req.method(),body:req.postData()||undefined,headers:{'Content-Type':'application/json'},
+    }),env,identity);
+    await route.fulfill({status:response.status,contentType:'application/json',body:await response.text()});
+  });
+  const ready=()=>page.locator('#status:text-is("ACCESS VERIFIED")').waitFor();
+  await page.goto(origin+'/private/catalog/');
+  await ready();
+  for(const resource of ['PRODUCTS','BOMS','OFFERS']){
+    await page.selectOption('#resource',resource);
+    const [record]=JSON.parse(await page.inputValue('#records'));
+    const response=await handleEcosystemRequest(new Request(owned+'/'+resource.toLowerCase(),{
+      method:'POST',body:JSON.stringify(record),
+    }),env,identity);
+    assert.equal(response.status,201,await response.text());
+  }
+  await page.reload();
+  await ready();
+  for(const resource of ['PRODUCTS','BOMS','OFFERS']){
+    const card=page.locator('#records-list .card').filter({has:page.getByText(resource,{exact:true})});
+    await card.getByRole('button',{name:'Edit draft'}).click();
+    const [record]=JSON.parse(await page.inputValue('#records'));
+    assert.ok(!('isComplete' in record) && !('customerVisible' in record));
+    await page.locator('#preflight').click();
+    await page.locator('#status:text-is("PREFLIGHT PASSED")').waitFor();
+  }
+  console.log('Access portal product, BOM and offer templates and draft round trips passed.');
+}
+
 (async () => {
   const { partnerRuntime } = await import('./partner_runtime.mjs');
   const { runtime, db } = await partnerRuntime();
@@ -142,6 +186,8 @@ const { chromium } = require('playwright');
     assert.deepEqual(errors,[]);
     await page.locator('#logout').click();await page.locator('#show-signup').click();
     await page.screenshot({path:'.local/design-review/partner-signup.png',fullPage:true});
+    await checkAccessDrafts(page,db,origin);
+    assert.deepEqual(errors,[]);
     console.log('Partner browser acceptance passed: signup, JSON/CSV drafts, edit, email verification, completeness, reviewer publication, password recovery, session persistence, and phone/desktop reflow.');
   } finally { await browser.close(); await runtime.dispose(); }
 })().catch(error=>{console.error(error);process.exitCode=1});
