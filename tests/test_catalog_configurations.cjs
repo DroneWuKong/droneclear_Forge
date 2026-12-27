@@ -1487,3 +1487,21 @@ test('the PA01 target identifies the complete handset without its two cells', ()
     assert.equal(changed.catalog_hardware,undefined);
   }
 });
+
+test('Vantac Lite 2.4 GHz requires the matching external module and band', () => {
+  const id = 'TX-MAFIA-VANTAC-lite';
+  const [tx,rx] = staged(input(id),input('RX-MAFIA-VANTAC-plain'));
+  assert.equal(tx.catalog_hardware.target,'vantac.tx_2400.lite');
+  assert.equal(tx.catalog_hardware.kind,'product');
+  assert.equal(values.weight(tx),20);
+  assert.equal(tx.schema_data.weight_g,20);
+  assert.equal(values.weight(rx),0.7);
+  assert.deepEqual(tx.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+  assert.match(values.weightNote(tx),/Antenna inclusion is unspecified/);
+  for (const drift of [{category:'receivers'}, {freq_band_raw:'900'}, {layout_file:'Vantac MPM.json'},
+    {manufacturer:'other'}, {lua_name:'other'}, {platform:'esp8285'}, {firmware:'other'}]) {
+    const [other] = staged(input(id,drift));
+    assert.equal(values.weight(other),null);
+    assert.deepEqual(other.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+  }
+});
