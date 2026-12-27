@@ -587,7 +587,7 @@
       <div class="topper"></div>
       <div class="body">
         <h2>Welcome to <span id="welcome-name">Wingman AI</span></h2>
-        <p>Drone systems assistance using Forge reference material. Add your provider API key below or configure authorized shared access in Settings. Web search and image input require a compatible provider and your own API key.</p>
+        <p>Drone systems assistance using Forge reference material. Shared access uses Codex with Groq as a backup. Configure it in Settings or select a provider for your own API key. Web search and image input require a compatible provider and your own API key.</p>
       </div>
     </div>
     <div class="stat-grid">
@@ -611,7 +611,7 @@
   <div id="staged-images"></div>
   <!-- Model + API key row -->
   <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;">
-    <span class="model-chip" id="model-chip" onclick="cycleModel()" title="Click to cycle model" style="cursor:pointer;flex-shrink:0;">gemini-2.5-flash</span>
+    <span class="model-chip" id="model-chip" onclick="cycleModel()" title="Click to cycle model" style="cursor:pointer;flex-shrink:0;">Codex</span>
     <input type="password" id="inline-api-key" placeholder="Your provider API key"
       style="flex:1;background:#141410;border:1px solid #2e2e26;border-radius:6px;color:#b8b0a0;font:400 10px 'Inter',sans-serif;padding:5px 8px;outline:none;min-width:0;"
       title="Gemini / Groq / Anthropic API key">
@@ -644,11 +644,12 @@
 
     <label class="cfg-label">AI Provider</label>
     <div style="display:flex;gap:6px;margin-bottom:6px;">
+      <button id="prov-codex" onclick="setProvider('codex')" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);color:var(--g2);font-family:system-ui;font-size:12px;cursor:pointer;font-weight:600;">Codex + Groq</button>
       <button id="prov-gemini" onclick="setProvider('gemini')" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);color:var(--g2);font-family:system-ui;font-size:12px;cursor:pointer;font-weight:600;">Gemini <span style="font-size:10px;opacity:.6">API key</span></button>
       <button id="prov-groq" onclick="setProvider('groq')" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);color:var(--g2);font-family:system-ui;font-size:12px;cursor:pointer;font-weight:600;">Groq / GPT-OSS <span style="font-size:10px;opacity:.6">API key</span></button>
       <button id="prov-anthropic" onclick="setProvider('anthropic')" style="flex:1;padding:8px;border-radius:6px;border:1px solid var(--border);background:var(--bg-card);color:var(--g2);font-family:system-ui;font-size:12px;cursor:pointer;font-weight:600;">Claude <span style="font-size:10px;opacity:.6">BYOK</span></button>
     </div>
-    <div style="font-size:10px;color:var(--g3);margin-bottom:16px">API key is set inline next to the model picker above the chat box.</div>
+    <div style="font-size:10px;color:var(--g3);margin-bottom:16px">Codex uses shared access and retries on Groq if unavailable. For other models, enter your own key next to the model picker.</div>
 
     <!-- Hidden inputs kept for JS compatibility -->
     <input type="hidden" id="api-key-input"/>
@@ -739,10 +740,10 @@ var kbData     = '';  // Set to FALLBACK_KB after it's declared below
 var kbSources  = ['fallback'];
 var loading    = false;
 var apiKey     = localStorage.getItem('wingman_api_key') || '';
-var provider   = localStorage.getItem('wingman_provider') || 'gemini'; // gemini | groq | anthropic
 var geminiKey  = localStorage.getItem('wingman_gemini_key') || '';
 var groqKey    = localStorage.getItem('wingman_groq_key') || '';
 var proxySecret = localStorage.getItem('wingman_proxy_secret') || '';
+var provider = localStorage.getItem('wingman_provider') || (geminiKey ? 'gemini' : groqKey ? 'groq' : apiKey ? 'anthropic' : 'codex');
 var subToken    = localStorage.getItem('wingman_sub_token') || '';
 
 var GH_RAW = 'https://raw.githubusercontent.com/DroneWuKong';
@@ -2411,21 +2412,10 @@ function renderStarters() {
 }
 
 // ─── MODEL CHIP ───────────────────────────────────────────────
-var MODEL_CYCLE = [
-  { label: 'gemini-2.5-flash', provider: 'gemini' },
-  { label: 'GPT-OSS 120B',   provider: 'groq'   },
-  { label: 'gemini-2.5-flash', provider: 'gemini' },
-];
-// Claude available via Settings (BYOK) — not in public cycle
-var modelIdx = 0;
+const MODEL_LABELS = { codex:'Codex', groq:'GPT-OSS 120B', gemini:'gemini-2.5-flash', anthropic:'Claude' };
+const MODEL_CYCLE = ['codex', 'groq', 'gemini'];
 function cycleModel() {
-  // Don't cycle if user has set Claude (private)
-  if (provider === 'anthropic') return;
-  modelIdx = (modelIdx + 1) % MODEL_CYCLE.length;
-  const m = MODEL_CYCLE[modelIdx];
-  const chip = document.getElementById('model-chip');
-  if (chip) chip.textContent = m.label;
-  setProvider(m.provider);
+  setProvider(MODEL_CYCLE[(MODEL_CYCLE.indexOf(provider) + 1) % MODEL_CYCLE.length]);
 }
 
 function renderFileList() {
@@ -2478,24 +2468,18 @@ function setMode(m) {
 }
 
 // ─── CONFIG ──────────────────────────────────────────────────
-function setProvider(p) {
+function setProvider(p, remember = true) {
+  if (!Object.hasOwn(MODEL_LABELS, p)) p = 'codex';
   provider = p;
-  const chip = document.getElementById('model-chip');
-  if (chip) chip.textContent = p === 'anthropic' ? 'Claude' : p === 'groq' ? 'GPT-OSS 120B' : 'gemini-2.5-flash';
-  localStorage.setItem('wingman_provider', p);
-  document.getElementById('anthropic-cfg').style.display = p === 'anthropic' ? '' : 'none';
-  document.getElementById('gemini-cfg').style.display    = p === 'gemini'     ? '' : 'none';
-  document.getElementById('groq-cfg').style.display      = p === 'groq'       ? '' : 'none';
-  // Update active button style
-  ['gemini','groq','anthropic'].forEach(id => {
-    const btn = document.getElementById('prov-'+id);
-    if (btn) btn.style.borderColor = id === p ? 'var(--cyan)' : 'var(--border)';
-    if (btn) btn.style.color = id === p ? 'var(--cyan)' : 'var(--g2)';
-  });
-  document.getElementById('prov-anthropic').style.borderColor = p === 'anthropic' ? 'var(--cyan)' : 'var(--border)';
-  document.getElementById('prov-anthropic').style.color = p === 'anthropic' ? 'var(--cyan)' : 'var(--g2)';
-  document.getElementById('prov-gemini').style.borderColor = p === 'gemini' ? 'var(--cyan)' : 'var(--border)';
-  document.getElementById('prov-gemini').style.color = p === 'gemini' ? 'var(--cyan)' : 'var(--g2)';
+  document.getElementById('model-chip').textContent = MODEL_LABELS[p];
+  if (remember) localStorage.setItem('wingman_provider', p);
+  for (const id of Object.keys(MODEL_LABELS)) {
+    const cfg = document.getElementById(id + '-cfg');
+    if (cfg) cfg.style.display = id === p ? '' : 'none';
+    const btn = document.getElementById('prov-' + id);
+    btn.style.borderColor = id === p ? 'var(--cyan)' : 'var(--border)';
+    btn.style.color = id === p ? 'var(--cyan)' : 'var(--g2)';
+  }
 }
 
 function openCfg() {
@@ -2718,13 +2702,13 @@ async function send() {
   const apiMessages = recentMessages.map(m => ({ role: m.role, content: Array.isArray(m.content) && m.content.length ? m.content : [{ type: 'text', text: m.text || '' }] }));
 
   try {
-    const activeKey = provider === 'gemini' ? geminiKey : provider === 'groq' ? groqKey : apiKey;
+    const activeKey = provider === 'codex' ? '' : provider === 'gemini' ? geminiKey : provider === 'groq' ? groqKey : apiKey;
     const keyName = provider === 'gemini' ? 'Google Gemini' : provider === 'groq' ? 'Groq' : 'Anthropic';
     const keyUrl  = provider === 'gemini' ? 'https://aistudio.google.com/apikey' : provider === 'groq' ? 'https://console.groq.com' : 'https://console.anthropic.com/settings/keys';
 
     // All shared provider requests require the owner credential.
     if (!activeKey && !proxySecret) {
-      messages.push({ role: 'assistant', content: [], text: `Add your ${keyName} API key beside the model picker, or an owner-supplied shared access credential in Settings.\n\n[Open provider settings →](${keyUrl})`, searched: false });
+      messages.push({ role: 'assistant', content: [], text: provider === 'codex' ? 'Configure shared access in Settings or select a model for your own API key.' : `Add your ${keyName} API key beside the model picker, or an owner-supplied shared access credential in Settings.\n\n[Open provider settings →](${keyUrl})`, searched: false });
       loading = false;
       hideThinking();
       renderMessages();
@@ -2738,7 +2722,7 @@ async function send() {
       throw new Error('This connection supports text only. Use your own Gemini or Anthropic API key for images, or start a new text chat.');
     }
 
-    let text = '', searched = false;
+    let text = '', searched = false, answerModel = '';
 
     if (provider === 'gemini') {
       // ═══ GEMINI API ═══
@@ -2798,13 +2782,13 @@ async function send() {
         }
       }
 
-    } else if (provider === 'groq') {
-      // ═══ GROQ API (Llama 3.3 70B) ═══
+    } else if (provider === 'codex' || provider === 'groq') {
+      const automatic = provider === 'codex';
       const sysPrompt = buildPrompt(txt, hasImages);
-      const groqMessages = [{ role: 'system', content: sysPrompt.slice(0, 3000) }];
+      const chatMessages = [{ role: 'system', content: sysPrompt.slice(0, 3000) }];
       // Keep the last 4 turns within the shared input budget
-      const groqHistory = messages.slice(-4);
-      for (const m of groqHistory) {
+      const chatHistory = messages.slice(-4);
+      for (const m of chatHistory) {
         const role = m.role === 'assistant' ? 'assistant' : 'user';
         let content = '';
         if (Array.isArray(m.content)) {
@@ -2813,35 +2797,43 @@ async function send() {
           content = m.content;
         }
         if (!content && m.role === 'assistant') content = m.text || '';
-        // Truncate each message to 800 chars to stay under TPM limit
-        if (content) groqMessages.push({ role, content: content.slice(0, 800) });
+        // Keep the current question intact. Oversized requests fail explicitly at the proxy.
+        if (content) chatMessages.push({role, content: m === msg ? content : content.slice(0, 800)});
       }
       const groqBody = {
         model: 'openai/gpt-oss-120b',
-        messages: groqMessages,
+        messages: chatMessages,
         max_tokens: 1024,
         reasoning_effort: 'low', include_reasoning: false,
         temperature: 0.7,
       };
-      // Use BYOK if provided, otherwise server proxy
-      const groqUrl = groqKey
-        ? 'https://api.groq.com/openai/v1/chat/completions'
-        : '/api/wingman/groq';
-      const groqHeaders = { 'Content-Type': 'application/json' };
-      if (groqKey) groqHeaders['Authorization'] = `Bearer ${groqKey}`;
-      else groqHeaders['X-Proxy-Secret'] = proxySecret;
-      const res = await fetch(groqUrl, {
-        method: 'POST',
-        headers: groqHeaders,
-        body: JSON.stringify(groqBody),
-      });
-      const data = await res.json();
-      if (data.error) {
-        text = `Groq error: ${data.error.message || JSON.stringify(data.error)}`;
-      } else {
-        text = data.choices?.[0]?.message?.content || '';
+      const sharedHeaders = { 'Content-Type':'application/json', 'X-Proxy-Secret':proxySecret };
+      if (automatic) {
+        const res = await fetch('/api/wingman/codex', {
+          method:'POST', headers:sharedHeaders, body:JSON.stringify({messages:chatMessages}),
+        });
+        const data = await res.json();
+        if (res.ok && data.text) {
+          text = data.text;
+          answerModel = 'Codex · ' + data.model;
+        } else if (res.status !== 502 || data.code !== 'provider_unavailable') {
+          throw new Error(data.error || 'Codex could not complete this request.');
+        }
       }
-      searched = false;
+      if (!answerModel) {
+        // Automatic failover stays on shared access, even with a saved personal key.
+        const personal = !automatic && groqKey;
+        const res = await fetch(personal ? 'https://api.groq.com/openai/v1/chat/completions' : '/api/wingman/groq', {
+          method:'POST',
+          headers:personal ? {'Content-Type':'application/json', Authorization:'Bearer ' + groqKey} : sharedHeaders,
+          body:JSON.stringify(groqBody),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) throw new Error(data.error?.message || data.error || 'Groq unavailable');
+        text = data.choices?.[0]?.message?.content || '';
+        if (!text.trim()) throw new Error('Groq returned an empty response.');
+        answerModel = (automatic ? 'Groq fallback' : 'Groq') + ' · ' + (data.model || groqBody.model);
+      }
 
     } else {
       // ═══ ANTHROPIC API ═══
@@ -2881,7 +2873,7 @@ async function send() {
       }
     }
 
-    messages.push({ role: 'assistant', content: [], text: text || 'No response.', searched });
+    messages.push({ role: 'assistant', content: [], text: text || 'No response.', searched, answerModel });
     trackQuery(txt, hasImages, (text || '').length);
   } catch (err) {
     messages.push({ role: 'assistant', content: [], text: `Error: ${err.message}`, searched: false });
@@ -2939,6 +2931,12 @@ function renderMessages() {
     if (msg.role === 'assistant') meta.innerHTML += `<span class="slash">//</span>`;
     meta.innerHTML += `<span>${msg.role === 'user' ? 'Operator' : mode === 'orqa' ? 'Orqa Support' : 'Wingman'}</span>`;
     if (msg.searched) meta.innerHTML += `<span class="web-badge">web searched</span>`;
+    if (msg.answerModel) {
+      const badge = document.createElement('span');
+      badge.className = 'web-badge';
+      badge.textContent = msg.answerModel;
+      meta.appendChild(badge);
+    }
     row.appendChild(meta);
 
     // image previews
@@ -3645,7 +3643,10 @@ document.addEventListener('DOMContentLoaded', function() {
   if (!inlineKey) return;
 
   function loadKey() {
-    var p = localStorage.getItem('wingman_provider') || 'gemini';
+    var p = provider;
+    inlineKey.hidden = p === 'codex';
+    inlineKey.style.display = inlineKey.hidden ? 'none' : '';
+    if (inlineKey.hidden) { inlineKey.value = ''; return; }
     var key = p === 'gemini' ? (localStorage.getItem('wingman_gemini_key') || '') :
               p === 'groq'   ? (localStorage.getItem('wingman_groq_key') || '') :
                                (localStorage.getItem('wingman_api_key') || '');
@@ -3663,7 +3664,8 @@ document.addEventListener('DOMContentLoaded', function() {
   }
 
   function saveKey() {
-    var p = localStorage.getItem('wingman_provider') || 'gemini';
+    var p = provider;
+    if (p === 'codex') return;
     var k = inlineKey.value.trim();
     if (p === 'gemini') {
       localStorage.setItem('wingman_gemini_key', k);
@@ -3683,6 +3685,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   }
 
+  setProvider(provider, false);
   loadKey();
   inlineKey.addEventListener('input', saveKey);
   inlineKey.addEventListener('change', saveKey);
@@ -3691,7 +3694,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var origSetProvider = window.setProvider;
   window.setProvider = function(p) {
     if (origSetProvider) origSetProvider(p);
-    setTimeout(loadKey, 50);
+    loadKey();
   };
 });
 </script>
