@@ -1921,3 +1921,36 @@ test('XING 2208 Camo 2150KV uses the factory leads and retains the trimmed readi
   assert.equal(motor.catalog_conflicts, undefined);
   assert.equal(values.weight(staged(input(pid, {name:'iFlight XING2208 Camouflage 2450KV'}))[0]), null);
 });
+
+test('DroneCore revisions keep stack, board and kit masses separate', () => {
+  const pid = 'CC-0001';
+  const [family, legacy, px, cube, nano] = staged(input(pid));
+  assert.equal(values.weight(family), null);
+  assert.deepEqual(family.catalog_conflicts.weight_g, [20, 47]);
+  assert.deepEqual(family.catalog_review.weight_g.prior, [20, 47]);
+  assert.equal(family.catalog_review.weight_g.status, 'variant');
+  assert.deepEqual(family.variant_ids, ['V12-XAVIER', 'PX-NX', 'CUBE-NX', 'ORIN-NANO'].map(k => pid + '-' + k));
+  assert.deepEqual([legacy, px, cube, nano].map(v => values.weight(v)), [244, 163, 163, null]);
+  assert.match(legacy.catalog_variant.label, /v1\.2 Xavier NX/);
+  assert.match(legacy.catalog_review.weight_g.note, /heatsink and power module/);
+  assert.match(legacy.link, /1_2\.pdf$/);
+  assert.match(px.catalog_variant.label, /V6X FMU/);
+  assert.match(cube.catalog_variant.label, /Cube Orange/);
+  assert.match(cube.catalog_review.weight_g.note, /exclude expansion boards/);
+  assert.equal(nano.catalog_review.weight_g.status, 'no_value');
+  for (const selected of [legacy, px, cube, nano]) {
+    assert.equal(values.price(selected).amount, null);
+    assert.equal(selected.ndaa_compliant, null);
+    assert.equal(selected.catalog_variant.parent, pid);
+  }
+  for (const kit of ['CC-0002', 'CC-0004']) {
+    const [item] = staged(input(kit));
+    assert.equal(values.weight(item), 206);
+    assert.equal(item.variant_ids, undefined);
+  }
+  for (const change of [{name:parts['CC-0002'].name}, {link:parts['CC-0004'].listing}, {weight_g:214}]) {
+    const items = staged(input(pid, change));
+    assert.equal(items.length, 1);
+    assert.equal(items[0].variant_ids, undefined);
+  }
+});
