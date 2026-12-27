@@ -1535,3 +1535,23 @@ test('OEM packaging and kit totals preserve conflicts, source scope and unit pri
   staged(...rows);
   assert.deepEqual(rows,snapshot);
 });
+
+test('board and camera masses follow the measured assembly and preserve both old readings', () => {
+  for (const [id, grams, model, scope] of [
+    ['MESH-1001',90.7,/Embedded Module/,/plug-in frequency modules/],
+    ['TCAM-0015',300,/Micro-STAMP/i,/Aero India 2015/],
+    ['TCAM-0016',1330,/M-STAMP/,/168 mm housing/]
+  ]) {
+    const [item] = staged(input(id));
+    assert.match(item.name,model);
+    assert.equal(values.weight(item),grams);
+    assert.equal(item.schema_data.weight_g,grams);
+    assert.equal(item.price_usd,19);
+    assert.equal(item.catalog_conflicts,undefined);
+    assert.deepEqual(item.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+    assert.match(values.weightNote(item),scope);
+    const [changed] = staged(input(id,{name:item.name+' Pro'}));
+    assert.equal(values.weight(changed),null);
+    assert.deepEqual(changed.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+  }
+});
