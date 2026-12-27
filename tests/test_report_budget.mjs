@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {reportInputs} from '../forge-source/report-evidence.mjs';
 import report from '../workers/compliance-report.js';
 import groq from '../workers/groq-proxy.js';
 
@@ -15,7 +16,8 @@ test('reports share model authorization, bounded input and quota before provider
     assert.ok(units > body.messages[0].content.length + 2048);
     return Response.json(status === 200 ? {content} : {error:{message:'Provider account unavailable'}}, {status});
   };
-  const env = {WINGMAN_PROXY_SECRET:'test', ANTHROPIC_API_KEY:'fake', PIE_OUTPUTS:{get:async()=>'[]'},
+  const env = {WINGMAN_PROXY_SECRET:'test', ANTHROPIC_API_KEY:'fake', PIE_OUTPUTS:{get:async key=>JSON.stringify(
+    key === 'flags' ? [{title:'New item', change_kind:'new', changed_at:'2026-12-27'}] : {date:'2026-12-27'})},
     MODEL_BUDGET:{idFromName:name=>{assert.equal(name,'owner-model-budget-v1'); return name;},
       get:()=>({reserve:async value=>{reservations++;units=value.units;return {allowed};}})}};
   try {
@@ -61,15 +63,15 @@ test('Groq selects the supported default while retaining explicit model permissi
 test('reports use canonical severity, separate background, deduplicate aliases and retain source identity', async () => {
   const old=globalThis.fetch;
   const records=[
-    {severity:'critical', level:'info', title:'SkyRover Knowact'},
+    {severity:'critical', level:'info', title:'SkyRover Knowact',change_kind:'unchanged'},
     {level:'warning',title:'SkyRover'},
     {severity:'high',title:'High'},
-    {severity:'info',title:'Trial'},
+    {severity:'info',title:'Trial',change_kind:'new',id:'trial',changed_at:'2026-12-27'},
     {severity:'critical',title:'Historical lawsuit',evidence_window:'background'}
   ];
-  const evidence = {headlines:[{title:'Drone trial',pub_date:'2026-12-23',url:'https://publisher.example/test',observation_id:'OBS-test'}]};
+  const evidence = {headlines:[{title:'Drone trial',flag_id:'trial',pub_date:'2026-12-23',url:'https://publisher.example/test',observation_id:'OBS-test'}]};
   const env={WINGMAN_PROXY_SECRET:'test',ANTHROPIC_API_KEY:'fake',
-    PIE_OUTPUTS:{get:async key=>JSON.stringify(key==='flags'?records:key==='pie_brief'?{collector_evidence:evidence}:[])},
+    PIE_OUTPUTS:{get:async key=>JSON.stringify(key==='flags'?records:key==='pie_brief'?{date:'2026-12-27',collector_evidence:evidence}:[])},
     MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>({allowed:true})})}};
   let prompt;
   globalThis.fetch=async (_,opts)=>{
@@ -80,7 +82,10 @@ test('reports use canonical severity, separate background, deduplicate aliases a
     const response=await report.fetch(request(),env);
     assert.equal(response.status,200);
     const out=await response.json();
-    assert.match(prompt,/2 critical, 1 warnings, 1 high, 1 informational/);
+    assert.doesNotMatch(prompt,/SkyRover|Knowact|Total flags|Top critical flags/);
+    assert.deepEqual(out.developments.map(f=>f.id),['trial']);
+    assert.equal(out.standing_watch[0].title,'SkyRover Knowact');
+    assert.equal(out.standing_watch.length,3);
     assert.match(prompt,/Drone trial/);
     assert.doesNotMatch(prompt,/Historical lawsuit/);
     assert.equal(out.raw_flag_counts.critical,2);
@@ -90,4 +95,41 @@ test('reports use canonical severity, separate background, deduplicate aliases a
     assert.equal(out.collector_evidence.headlines[0].observation_id,'OBS-test');
     assert.ok(out.meta.report_id);
   } finally { globalThis.fetch=old; }
+});
+
+test('new and materially changed flags outrank standing risks, with dates labeled by provenance', () => {
+  const date='2026-12-27';
+  const kinds=['new','changed','escalated','deescalated','contradicted','resolved'];
+  const flags=kinds.map((kind,i)=>({id:kind,title:kind,change_kind:kind,changed_at:date,
+    severity:i===2?'critical':'info',source_published_at:'2026-12-'+(10+i)}));
+  flags.unshift({id:'old',severity:'critical',change_kind:'unchanged',first_seen:'2026-12-09',evidence_date:date},
+    {id:'unknown',change_kind:'baseline'}, {id:'prior',change_kind:'new',changed_at:'2026-12-26'},
+    {id:'archive',change_kind:'new',evidence_window:'background'});
+  const result=reportInputs(flags,{date});
+  assert.deepEqual(result.developments.map(f=>f.id),['escalated','resolved','contradicted','deescalated','changed','new']);
+  assert.deepEqual(result.standingWatch.map(f=>f.id),['old','prior','unknown']);
+  assert.equal(result.standingWatch[0].date_basis,'First indexed');
+  assert.equal(result.standingWatch[0].date,'2026-12-09');
+  assert.equal(result.developments[0].date_basis,'Published');
+});
+
+test('repeat crawls, baseline rows and unchanged linked headlines cannot re-enter the lead', async () => {
+  const date='2026-12-27';
+  const flags=[{id:'standing',severity:'critical',title:'Old risk',change_kind:'unchanged'}];
+  const item={title:'Old headline',url:'https://example.org/a',first_collected_at:date,pub_date:'2026-12-21'};
+  const brief={date,collector_evidence:{
+    headlines:[{...item,flag_id:'standing'},{...item,flag_id:'missing'},{...item,first_collected_at:null}],
+    obligations:[{...item,program:'Repeat',first_collected_at:'2026-12-21',collected_at:date}]}};
+  const env={WINGMAN_PROXY_SECRET:'test',PIE_OUTPUTS:{get:async k=>JSON.stringify(k==='flags'?flags:brief)},
+    MODEL_BUDGET:{idFromName:()=>assert.fail('No model spend on a quiet edition')}};
+  const response=await report.fetch(request(),env);
+  assert.equal(response.status,200);
+  const out=await response.json();
+  assert.match(out.executive_summary,/No new or materially changed/);
+  assert.deepEqual(out.recommendations,[]);
+  assert.equal(out.standing_watch[0].id,'standing');
+  assert.deepEqual(out.new_evidence,{headlines:[],obligations:[]});
+  brief.collector_evidence.obligations.push({...item,program:'First receipt'});
+  assert.deepEqual(reportInputs(flags,brief).newEvidence.obligations.map(r=>r.title),['First receipt']);
+  assert.equal(reportInputs(flags,{...brief,date:'2026-12-28'}).newEvidence.obligations.length,0);
 });

@@ -65,6 +65,9 @@
 
   .r-body { padding: 28px 36px; }
   .r-section { margin-bottom: 28px; }
+  .r-section p { margin: 0 0 12px; color: #2a2a2a; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+  .r-section a { color: #00635b; }
+  .r-exec p { white-space: pre-line; }
   .r-section-title { font: 700 10px 'JetBrains Mono', monospace; text-transform: uppercase; letter-spacing: .1em; color: #6b6358; border-bottom: 1px solid #e5e5e5; padding-bottom: 6px; margin-bottom: 14px; }
   .r-exec { background: #f8f8f6; border-left: 3px solid #22c55e; padding: 14px 16px; border-radius: 0 6px 6px 0; margin-bottom: 16px; }
   .r-exec p { font-size: 12px; color: #2a2a2a; line-height: 1.6; margin-bottom: 8px; }
@@ -111,6 +114,8 @@
     #report-preview { display: block !important; margin: 0; padding: 0; }
     #report-doc { border: none; border-radius: 0; }
     body { background: #fff; }
+    .r-section-title { break-after: avoid; }
+    .r-section p { break-inside: avoid; }
     .r-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .r-exec { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   }
@@ -435,33 +440,57 @@ async function dataset(type) {
 }
 try {
   const [flags, brief] = await Promise.all([dataset('flags'), dataset('pie_brief')]);
-  const {counts, evidence, current} = reportInputs(flags, brief);
+  const {counts, evidence, current, developments, standingWatch, newEvidence} = reportInputs(flags, brief);
   for (const name of ['critical', 'high', 'warning', 'flags']) {
     document.getElementById('sc-' + name).textContent = name === 'flags' ? counts.total : counts[name];
   }
-  panel.textContent = current.length + ' flags in the current window. Totals include background records.';
-  if (evidence?.collected_at) {
-    const stamp = document.createElement('p');
-    stamp.textContent = 'Collected through ' + evidence.collected_at.slice(0,16).replace('T',' ') + ' UTC';
-    panel.append(stamp);
-    for (const [title, items] of [['Publisher headlines', evidence.headlines], ['Federal obligations', evidence.obligations]]) {
-      if (!items.length) continue;
-      const heading = document.createElement('strong');
-      heading.textContent = title;
-      panel.append(heading);
-      for (const item of items.slice(0, 4)) {
-        const row = document.createElement('p'), link = document.createElement('a');
-        row.dataset.observation = item.observation_id;
-        link.href = item.url;
-        link.style.color = 'var(--cyan)';
-        link.textContent = item.title;
-        row.append(item.date + ' · ',link);
-        panel.append(row);
-      }
+  panel.textContent = '';
+  const heading = title => {
+    const h = document.createElement('strong');
+    h.textContent = title;
+    panel.append(h);
+  };
+  const note = text => {
+    const row = document.createElement('p');
+    row.textContent = text;
+    panel.append(row);
+  };
+  const listFlags = (rows, parent) => {
+    for (const f of rows) {
+      const row = document.createElement('p');
+      row.dataset.flag = f.id;
+      row.textContent = [f.severity, f.change_kind, f.date && f.date_basis + ' ' + f.date, f.title,
+        parent === panel && f.detail].filter(Boolean).join(' · ');
+      parent.append(row);
     }
-  } else {
-    panel.append(' Dated collector evidence is unavailable.');
+  };
+  heading('New developments');
+  note(developments.length + ' new or changed flags · ' + standingWatch.length + ' on standing watch');
+  listFlags(developments.filter(f => !newEvidence.headlines.some(r => r.flag_id === f.id)), panel);
+  for (const [title, items] of [['Publisher headlines', newEvidence.headlines], ['Federal obligations', newEvidence.obligations]]) {
+    if (!items.length) continue;
+    heading(title);
+    for (const item of items) {
+      const row = document.createElement('p'), link = document.createElement('a');
+      row.dataset.observation = item.observation_id;
+      link.href = item.url;
+      link.style.color = 'var(--cyan)';
+      link.textContent = item.title;
+      row.append(item.date + ' · ',link);
+      panel.append(row);
+    }
   }
+  if (!developments.length && !newEvidence.headlines.length && !newEvidence.obligations.length) {
+    note('No new or materially changed records were identified in the available inputs.');
+  }
+  const watch = document.createElement('details'), summary = document.createElement('summary');
+  summary.textContent = 'Standing watch (' + standingWatch.length + ')';
+  watch.append(summary);
+  listFlags(standingWatch, watch);
+  panel.append(watch);
+  note(current.length + ' flags in the current window. Totals include background records.');
+  note(evidence?.collected_at ? 'Collected through ' + evidence.collected_at.slice(0,16).replace('T',' ') + ' UTC'
+    : 'Dated collector evidence is unavailable.');
 } catch {
   panel.textContent = 'Report inputs unavailable. Check the daily brief and source coverage.';
 }
@@ -557,22 +586,26 @@ function renderReport(d) {
   const sections = [];
   const section = (name, content) => `<div class="r-section"><div class="r-section-title">${esc(name)}</div>${content}</div>`;
   const stats = [['Total flags', counts.total], ['Critical', counts.critical], ['High', counts.high], ['Warnings', counts.warning]];
-  sections.push(section('Executive summary', `<div class="r-stats">${stats.map(([label, n]) =>
-    `<div class="r-stat"><div class="r-stat-num">${esc(String(n ?? '—'))}</div><div class="r-stat-lbl">${label}</div></div>`).join('')}</div>
-    <p>Counts include background records. ${esc(String(d.current_count ?? '—'))} in the current window.</p>
-    <div class="r-exec"><p>${esc(text || 'Summary unavailable')}</p></div>`));
-  if (digest) {
-    for (const [label, rows] of [['Publisher headlines', digest.headlines], ['Federal obligations', digest.obligations]]) {
+  const flags = (rows, showDetail = false) => rows.map(f =>
+    `<p><strong>${esc(f.title)}</strong>${showDetail && f.detail ? '<br>' + esc(f.detail) : ''}<br>${[f.severity, f.change_kind, f.date && f.date_basis + ' ' + f.date].filter(Boolean).map(esc).join(' · ')}</p>`).join('');
+  sections.push(section('New developments', `<div class="r-exec"><p>${esc(text || 'Summary unavailable')}</p></div>`));
+  const actions = Array.isArray(d.recommendations) ? d.recommendations.filter(r => typeof r === 'string') : [];
+  if (actions.length) sections.push(section('Recommendations', actions.map(r => `<p>${esc(r)}</p>`).join('')));
+  const sources = d.new_evidence || digest;
+  if (d.developments?.length) sections.push(section('New and changed flags', flags(d.developments, true)));
+  if (sources) {
+    for (const [label, rows] of [['Publisher headlines', sources.headlines], ['Federal obligations', sources.obligations]]) {
       if (rows?.length) sections.push(section(label, rows.map(r =>
         `<p>${esc(r.date)} · <a rel="noopener noreferrer" href="${esc(r.url)}">${esc(r.title)}</a></p>`).join('')));
     }
-    if (Number.isInteger(digest.priced_count)) sections.push(section('Catalog observations',
-      `<p>${digest.priced_count} priced records across ${esc(String(digest.vendor_count))} vendor catalogs. Collected through ${esc(digest.collected_at)}.</p>`));
   }
-  if (d.critical_flags?.length) sections.push(section('Current critical flags', d.critical_flags.map(f =>
-    `<p>${esc(f.date)} · <strong>${esc(f.title)}</strong><br>${esc(f.detail)}</p>`).join('')));
-  const actions = Array.isArray(d.recommendations) ? d.recommendations.filter(r => typeof r === 'string') : [];
-  if (actions.length) sections.push(section('Recommendations', actions.map(r => `<p>${esc(r)}</p>`).join('')));
+  const watch = d.standing_watch ?? d.critical_flags ?? [];
+  sections.push(section('Standing watch', watch.length ? flags(watch) : '<p>No standing signals in this window.</p>'));
+  sections.push(section('Coverage', `<div class="r-stats">${stats.map(([label, n]) =>
+    `<div class="r-stat"><div class="r-stat-num">${esc(String(n ?? '—'))}</div><div class="r-stat-lbl">${label}</div></div>`).join('')}</div>
+    <p>Counts include background records. ${esc(String(d.current_count ?? '—'))} in the current window.</p>`));
+  if (Number.isInteger(digest?.priced_count)) sections.push(section('Catalog observations',
+    `<p>${digest.priced_count} priced records across ${esc(String(digest.vendor_count))} vendor catalogs. Collected through ${esc(digest.collected_at)}.</p>`));
   document.getElementById('report-doc').innerHTML = `<div class="r-header"><div class="r-title">${esc(m.title)}</div>
     <div class="r-subtitle">${esc(m.subtitle)}</div><p>${esc(m.report_id)} · ${esc(m.generated)}</p></div>
     <div class="r-body">${sections.join('')}</div><div class="r-footer">UAS Patterns · Verify primary sources before acting.</div>`;
