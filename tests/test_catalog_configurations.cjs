@@ -886,3 +886,57 @@ test('camera family totals stay unknown until the full assembly code is selected
   assert.equal(values.weight(index.get('TCAM-0008-M25')),860);
   assert.equal(values.weight(index.get('TCAM-0008-M87')),1180);
 });
+
+test('Blue Hornet frame kits use the hardware-inclusive row for the stated size', () => {
+  const [five,six]=staged(...['FRM-1259','FRM-1457'].map(pid=>input(pid)));
+  for(const [p,mm,mass] of [[five,5,130],[six,6,142]]) {
+    assert.equal(p.prop_size_max_in,mm);
+    assert.equal(values.weight(p),mass);
+    assert.equal(p.schema_data.weight_g,mass);
+    assert.deepEqual(p.fc_mounting_patterns_mm,[20,30.5]);
+    assert.equal(p.catalog_review.weight_g.source,parts['FRM-1258'].weight_g.source);
+    assert.deepEqual(p.catalog_review.weight_g.prior,parts[p.pid].weight_g.prior);
+    assert.equal(staged(input(p.pid,{prop_size_max_in:7}))[0].weight_g,null);
+    assert.equal(staged(input(p.pid,{image_file:'new-photo.jpg'}))[0].weight_g,null);
+  }
+  const [,a,b,c]=staged(input('FRM-1258'));
+  assert.deepEqual([a,b,c].map(values.weight),[130,142,160]);
+  for(const child of [a,b,c])assert.deepEqual(child.compatibility.fc_mounting_patterns_mm,[20,30.5]);
+});
+
+test('duplicate directory listings share the reviewed size choices without borrowing an offer or weight', () => {
+  const families=Object.entries(parts).filter(([,r])=>r.frame_alias);
+  assert.equal(families.length,10);
+  for(const [pid,{frame_alias:alias}] of families) {
+    const base={category:'frames',manufacturer:'Test',description:'Frame from both size categories',
+      image_file:'reviewed-kit.jpg',...parts[pid].identifiers.expected};
+    const sibling={...base,pid:alias.pid,link:alias.link,name:parts[pid].name,
+      prop_size_max_in:6,price_usd:32,approx_price:32,weight_g:alias.prior_g,
+      schema_data:{weight_g:alias.prior_g},compatibility:{prop_size_max_in:6}};
+    const [part,alternate,...options]=staged(input(pid,base),structuredClone(sibling));
+    assert.ok(part.variant_ids?.length,pid);
+    assert.deepEqual(alternate.variant_ids,options.map(child=>child.pid));
+    assert.equal(alternate.catalog_same_product.pid,pid);
+    if (pid==='FRM-1258') {
+      assert.deepEqual(alternate.fc_mounting_patterns_mm,[20,30.5]);
+      assert.deepEqual(alternate.compatibility.fc_mounting_patterns_mm,[20,30.5]);
+    }
+    assert.deepEqual(alternate.catalog_review.weight_g.prior,[alias.prior_g]);
+    assert.equal(values.weight(alternate),null);
+    assert.equal(alternate.schema_data.weight_g,null);
+    assert.match(values.weightNote(alternate),/configuration/);
+    assert.equal(alternate.compatibility.prop_size_max_in,undefined);
+    assert.equal(values.price(alternate).amount,32);
+    for(const change of [{manufacturer:'other'},{link:'https://example.org/unrelated'},
+        {image_file:'revised.jpg'},{description:'New edition'},{sku:'DIFFERENT'},
+        {schema_data:{weight_g:76}},{weight_g:72,schema_data:{weight_g:72}}]) {
+      const candidate={...structuredClone(sibling),...change};
+      const [,copy]=staged(input(pid,base),candidate);
+      assert.equal(copy.variant_ids,undefined);
+      assert.equal(copy.catalog_same_product,undefined);
+      assert.equal(copy.compatibility.prop_size_max_in,6);
+    }
+    const [,unmatched]=staged(input(pid,{...base,name:'new revision'}),structuredClone(sibling));
+    assert.equal(unmatched.variant_ids,undefined);
+  }
+});

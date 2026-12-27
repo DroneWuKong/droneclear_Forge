@@ -345,6 +345,9 @@ function prepare(db) {
         item.catalog_review?.weight_g?.status === 'supported' && values.weight(item) != null;
     }).map(host => host.pid);
   }
+  for (const [pid, record] of Object.entries(reconciliation.parts)) {
+    if (record.frame_alias) configurations.attachFrameAlias(ids.get(pid), ids.get(record.frame_alias.pid), record.frame_alias);
+  }
   reconcileOffers(ids);
   for (const pid of required) if (!ids.has(pid)) throw Error('Unresolved model component '+pid);
   for (const m of [...models,...(db.industry?.platforms || [])]) screen(m);

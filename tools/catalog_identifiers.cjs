@@ -23,7 +23,7 @@ const corrections = {
   mounting_pattern_mm: [null],
   mounting_hole_size: [null,'M3'],
   wheelbase_mm: [210,225,255.4,262.6],
-  fc_mounting_patterns_mm: [[20]],
+  fc_mounting_patterns_mm: [[20],[20,30.5]],
   motor_mount_hole_spacing_mm: [12],
   motor_mount_bolt_size: ['M2'],
   arm_configuration: ['deadcat'],

@@ -45,11 +45,11 @@
       // Keep unit and assembly scope with the value when exporting a build.
       return evidence.note || '';
     }
+    if (evidence?.status === 'variant' && part.variant_ids?.length) return 'Select a configuration for weight.';
     if (conflict && evidence) {
       if (part.catalog_hardware?.kind === 'generic') return 'Firmware profile. Choose a physical board for weight.';
       if (part.catalog_hardware?.kind === 'integrated') return 'Integrated radio. Use the host assembly weight.';
       if (part.catalog_review.weight_g.status === 'software') return 'Software. Use the host hardware weight.';
-      if (part.variant_ids?.length) return 'Select a configuration for weight.';
     }
     return conflict ? 'Weight conflict (' + conflict.join(' g vs ') + ' g)' : weight(part) == null ? 'Weight unavailable' : '';
   }

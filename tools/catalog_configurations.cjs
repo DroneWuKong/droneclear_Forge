@@ -1,6 +1,23 @@
 // A family ID stays valid for old builds. Only a selected configuration supplies
 // variant-specific measurements. Do not copy a family offer or compatibility
 // assumptions to a different winding, frame size or hardware revision.
+// A single default in the feed must not masquerade as a family specification.
+function clearDefaults(parent, fields, tag) {
+  for (const obj of [parent, parent.schema_data, parent.compatibility]) {
+    if (!obj) continue;
+    for (const field of fields) delete obj[field];
+    for (const k of ['_compat_soft','_compat_hard']) {
+      if (Array.isArray(obj[k])) obj[k] = obj[k].filter(f => !fields.includes(f));
+    }
+  }
+  if (Array.isArray(parent.tags)) parent.tags = parent.tags.filter(t => !tag.test(t));
+}
+
+function clearSizeDefaults(parent) {
+  clearDefaults(parent, ['size_class','prop_size_min_in','prop_size_max_in',
+    'wheelbase_mm','frame_size_in','arm_configuration'], /^\d+(?:\.\d+)?in$/i);
+}
+
 function configurations(parent, entry, reviewed_on, category) {
   const group = entry.configurations;
   if (!group) return [];
@@ -15,6 +32,7 @@ function configurations(parent, entry, reviewed_on, category) {
   const hasLength = options.some(o => o.length_mm != null);
   const hasWindings = options.some(o => o.kv != null);
   const hasSizes = options.some(o => o.inches != null);
+  const mountPatterns = entry.identifiers?.overrides?.fc_mounting_patterns_mm;
   const children = options.map(option => {
     const {id, label, weight_g, kv, inches, amps, length_mm} = option;
     const source = option.source || entry.weight_g.source;
@@ -46,27 +64,51 @@ function configurations(parent, entry, reviewed_on, category) {
       ...(kv ? {kv, kv_rating:kv} : {}),
       ...(amps ? {continuous_current_a:amps, continuous_current_per_motor_a:amps} : {}),
       ...(length_mm ? {length_mm} : {}),
+      // Only carry a mount pattern that was checked for this complete size range.
+      ...(inches && mountPatterns && {
+        fc_mounting_patterns_mm:[...mountPatterns],
+        compatibility:{fc_mounting_patterns_mm:[...mountPatterns]}
+      }),
       ...(inches ? {frame_size_in:inches, size_class:inches+'_inch'} : {})
     };
   });
   parent.variant_ids = children.map(c => c.pid);
-  // A single default in the feed must not masquerade as a family specification.
-  function clearDefaults(fields, tag) {
-    for (const obj of [parent, parent.schema_data, parent.compatibility]) {
-      if (!obj) continue;
-      for (const field of fields) delete obj[field];
-      for (const k of ['_compat_soft','_compat_hard']) {
-        if (Array.isArray(obj[k])) obj[k] = obj[k].filter(f => !fields.includes(f));
-      }
-    }
-    if (Array.isArray(parent.tags)) parent.tags = parent.tags.filter(t => !tag.test(t));
-  }
-  if (hasWindings) clearDefaults(['kv','kv_rating'], /^\d+\s*kv$/i);
-  if (hasSizes) clearDefaults(['size_class','prop_size_min_in','prop_size_max_in',
-    'wheelbase_mm','frame_size_in','arm_configuration'], /^\d+(?:\.\d+)?in$/i);
-  if (hasCurrent) clearDefaults(['continuous_current_a','continuous_current_per_motor_a'], /^\d+a$/i);
-  if (hasLength) clearDefaults(['length_mm'], /^\d+mm$/i);
+  if (hasWindings) clearDefaults(parent, ['kv','kv_rating'], /^\d+\s*kv$/i);
+  if (hasSizes) clearSizeDefaults(parent);
+  if (hasCurrent) clearDefaults(parent, ['continuous_current_a','continuous_current_per_motor_a'], /^\d+a$/i);
+  if (hasLength) clearDefaults(parent, ['length_mm'], /^\d+mm$/i);
   return children;
 }
 
+// A second category page for the same kit can carry a single imported fallback.
+// Preserve the saved ID and its own offer, but reuse the reviewed choices.
+function attachFrameAlias(parent, alias, row) {
+  if (!alias || !parent?.variant_ids?.length || parent.catalog_review?.weight_g?.status !== 'variant' ||
+      parent.category !== 'frames' || alias.category !== parent.category ||
+      !parent.image_file || !parent.description || !parent.catalog_identifiers?.sku ||
+      !parent.link?.includes('/5-quad-frames/') || !Number.isFinite(row.prior_g) ||
+      !['name','description','manufacturer','image_file'].every(k => parent[k] === alias[k]) ||
+      row.link !== alias.link || row.link !== parent.link?.replace('/5-quad-frames/', '/6-quad-frames/') ||
+      alias.sku || alias.gtin || alias.mpn || alias.part_number || alias.catalog_identifiers ||
+      alias.catalog_same_product || parent.catalog_same_product ||
+      alias.catalog_conflicts || alias.catalog_review || alias.variant_ids ||
+      parent.catalog_review.weight_g.prior[1] !== row.prior_g ||
+      alias.weight_g !== row.prior_g || alias.schema_data?.weight_g !== row.prior_g ||
+      (alias.weight_kg != null && alias.weight_kg !== row.prior_g / 1000)) return;
+  const {reviewed_on, weight_g} = parent.catalog_review;
+  alias.catalog_review = {reviewed_on,weight_g:{...weight_g,prior:[row.prior_g]}};
+  alias.weight_g = alias.schema_data.weight_g = null;
+  if (alias.weight_kg != null) alias.weight_kg = null;
+  clearSizeDefaults(alias);
+  const mounts = parent.fc_mounting_patterns_mm;
+  if (mounts) {
+    alias.fc_mounting_patterns_mm = [...mounts];
+    if (alias.compatibility) alias.compatibility.fc_mounting_patterns_mm = [...mounts];
+  }
+  alias.variant_ids = [...parent.variant_ids];
+  alias.catalog_same_product = {pid:parent.pid};
+  parent.catalog_same_product = {pid:alias.pid};
+}
+
 module.exports = configurations;
+module.exports.attachFrameAlias = attachFrameAlias;
