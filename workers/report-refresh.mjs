@@ -8,7 +8,7 @@ export function coordinator(env) {
 export async function scheduleReport(_event, env) {
   const ticket = await coordinator(env).issueReportTicket();
   const response = await fetch('https://uas-forge.com' + refreshPath, {
-    method:'POST', redirect:'error', headers:{'X-Report-Ticket':ticket},
+    method:'POST', redirect:'manual', headers:{'X-Report-Ticket':ticket},
     signal:AbortSignal.timeout(110000),
   });
   if (!response.ok) throw new Error('Wingman refresh HTTP ' + response.status);

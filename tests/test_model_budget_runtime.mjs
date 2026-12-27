@@ -91,3 +91,30 @@ test('refresh tickets are single-use and simultaneous report requests share one 
     assert.ok((await call('beginReport','c')).lease);
   } finally {await runtime.dispose();}
 });
+
+test('scheduled Worker posts its single-use ticket on workerd and rejects redirects',async()=>{
+  const source=`import budget,{ModelBudget} from './workers/model-budget.mjs';
+    import {coordinator} from './workers/report-refresh.mjs';
+    export {ModelBudget};
+    export default {async fetch(req,env) {
+      try {
+        await budget.scheduled({},env);
+        return Response.json(await coordinator(env).lastReportCheck());
+      } catch(e) {return Response.json({error:e.message},{status:502});}
+    }};`;
+  const bundle=await build({stdin:{contents:source,resolveDir:fileURLToPath(new URL('..',import.meta.url))},
+    bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],write:false});
+  const calls=[];
+  const runtime=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,
+    compatibilityDate:'2026-09-09',durableObjects:{MODEL_BUDGET:{className:'ModelBudget',useSQLite:true}},
+    outboundService:async req=>{
+      calls.push([req.method,req.url,!!req.headers.get('X-Report-Ticket'),req.headers.has('X-Proxy-Secret')]);
+      return calls.length===1 ? Response.json({state:'current'}) : Response.redirect('https://other.invalid/',307);
+    }}));
+  try {
+    const run=async()=> (await runtime.dispatchFetch('https://local.test/')).json();
+    assert.equal((await run()).state,'current');
+    assert.match((await run()).error,/HTTP 307/);
+    assert.deepEqual(calls,Array(2).fill(['POST','https://uas-forge.com/api/wingman/report/refresh',true,false]));
+  } finally {await runtime.dispose();}
+});
