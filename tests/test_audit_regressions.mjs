@@ -7,6 +7,7 @@ import { onRequest } from '../functions/private/[[path]].js';
 import data from '../workers/forge-data.js';
 import freshness from '../forge-source/data-freshness.js';
 import codex from '../workers/codex-proxy.js';
+import WingmanEvidence from '../forge-source/wingman-evidence.js';
 import groq from '../workers/groq-proxy.js';
 import gemini from '../workers/gemini-proxy.js';
 import claude from '../workers/claude-proxy.js';
@@ -193,6 +194,7 @@ const sendSource = wingmanSource.slice(wingmanSource.indexOf('async function sen
 function wingmanContext(provider, options = {}) {
   const element = { value: 'Follow up', style: {} };
   const context = vm.createContext({
+    WingmanEvidence, TextEncoder, patterns:WingmanEvidence.create(async()=>Response.json({data:[]})),
     provider, loading: false, stagedImgs: [], proxySecret: 'owner-test', apiKey: '', geminiKey: '', groqKey: '', subToken: '',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'Original question' }] }, { role: 'assistant', content: [], text: 'Previous answer' }],
     document: { getElementById: () => element },
@@ -323,4 +325,69 @@ test('Wingman Codex blocks bad input, refusals and policy failures without Groq 
     assert.match(chat.messages.at(-1).text,/declined/);
   }
   assert.equal(upstream,2);
+});
+
+test('Wingman indexes wrapped feeds, keeps publisher flags and dates, and puts evidence before boilerplate', async () => {
+  const feeds = {
+    pie_brief:{date:'2026-03-04',headline:'Six new records',lead_story:{title:'Orchid air test'}},
+    flags:[{id:'test-flag',flag_type:'publisher_report',title:'Orchid test',severity:'info',
+      source_published_at:'2026-03-02',first_seen:'2026-03-03',changed_at:'2026-03-04',change_kind:'new'},
+      {id:'stale',title:'Old news',severity:'critical',evidence_window:'background'}],
+    intel_articles:[{title:'Orchid first flight',url:'https://example.org/flight',pub_date:'2026-03-02'}],
+    intel_companies:[{name:'Orchid',programs:['Alpine']}],
+    intel_programs:[{name:'Alpine',participants:['Orchid']}],
+  };
+  let requests=0;
+  const patterns=WingmanEvidence.create(async url=>{
+    requests++;
+    return Response.json({data:feeds[url.split('=')[1]]});
+  });
+  const loaded=await patterns.refresh();
+  for (const type of ['intel_companies','intel_programs','intel_articles','flags']) {
+    assert.equal(loaded[type].length,feeds[type].length);
+  }
+  const prompts=[];
+  const context=wingmanContext('codex',{patterns,buildPrompt:()=>'z'.repeat(18000),
+    fetch:async(url,options)=>{
+      prompts.push(JSON.parse(options.body).messages);
+      return url.endsWith('codex') ? Response.json({code:'provider_unavailable'},{status:502})
+        : Response.json({choices:[{message:{content:'Six new records [S1]. Orchid [S2]. [S99]'}}]});
+    }});
+  context.document.getElementById().value='What is new in UAS Patterns today?';
+  await context.send();
+  assert.equal(requests,5);
+  assert.deepEqual(prompts[0],prompts[1]);
+  const sent=prompts[0][0].content;
+  for (const marker of ['Six new records','Orchid first flight','test-flag','2026-03-02']) assert.ok(sent.includes(marker));
+  assert.ok(!sent.includes('Old news'));
+  assert.deepEqual(context.messages.at(-1).citations.map(s=>s.date),['2026-03-04','2026-03-02']);
+  const incomplete=WingmanEvidence.index('flags',[{id:'x',title:'Test',first_seen:'2026-03-03',source_published_at:'2026-02-30'}]);
+  assert.equal(incomplete[0].row.basis,'First indexed');
+  assert.equal(incomplete[0].row.date,'2026-03-03');
+  assert.equal(WingmanEvidence.index('intel_articles',[{title:'Test',url:'javascript:alert(1)'}])[0].row.url,'');
+  assert.equal(WingmanEvidence.select(loaded,'How can I calibrate my controller?').rows.length,0);
+});
+
+test('Wingman rechecks live editions, isolates private summaries and reports missing feeds',async t=>{
+  let now=0, edition='2026-03-01', reads=0;
+  t.mock.method(Date,'now',()=>now);
+  const patterns=WingmanEvidence.create(async(url,options)=>{
+    if (url==='/api/wingman/report') {
+      reads++;
+      assert.equal(options.headers['X-Proxy-Secret'],'test-only');
+      return Response.json({summary:'Example report',edition:'2026-03-01',generated:'2026-03-01T12:00:00Z'});
+    }
+    if (url.endsWith('pie_brief')) return Response.json({data:{date:edition,headline:'Current brief'}});
+    throw Error('offline');
+  });
+  const ask=secret=>patterns.evidence('Summarize the daily brief, flags and report',secret);
+  assert.ok((await ask('')).missing.includes('current owner report'));
+  assert.equal(reads,0);
+  const first=await ask('test-only');
+  assert.ok(first.rows.some(s=>s.kind==='Owner report'));
+  assert.ok(first.missing.includes('flags'));
+  now+=61000; edition='2026-03-02';
+  const next=await ask('test-only');
+  assert.equal(next.edition,edition);
+  assert.ok(!next.rows.some(s=>s.kind==='Owner report'));
 });

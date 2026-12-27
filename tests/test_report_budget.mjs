@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {reportInputs} from '../forge-source/report-evidence.mjs';
-import report from '../workers/compliance-report.js';
+import report, {readWingmanReport} from '../workers/compliance-report.js';
 import groq from '../workers/groq-proxy.js';
 
 const request = (body = {}, secret = 'test') => new Request('https://local.invalid/api/compliance/report', {
@@ -324,4 +324,27 @@ test('production workerd sends the OpenAI POST and never follows a provider redi
     assert.deepEqual(calls,[['POST','https://api.openai.com/v1/responses'],
       ['POST','https://api.openai.com/v1/responses'],['POST','https://api.groq.com/openai/v1/chat/completions']]);
   }finally{await mf.dispose()}
+});
+
+test('only an authorized current standard report is readable by Wingman',async t=>{
+  const values=new Map([['flags',JSON.stringify([{id:'f',title:'Change',change_kind:'new',changed_at:'2026-03-01'}])],
+    ['pie_brief',JSON.stringify({date:'2026-03-01'})]]);
+  const env={WINGMAN_PROXY_SECRET:'test',OPENAI_API_KEY:'fake',
+    PIE_OUTPUTS:{get:async k=>values.get(k),put:async(k,v)=>values.set(k,v)},
+    MODEL_BUDGET:{idFromName:x=>x,get:()=>({reserve:async()=>({allowed:true})})}};
+  t.mock.method(globalThis,'fetch',async()=>Response.json({status:'completed',model:'fixture',
+    output:[{content:[{type:'output_text',text:'{"executive_summary":"Changed [F1]"}'}]}]}));
+  const latest=()=>readWingmanReport(request(),env);
+  assert.equal((await latest()).status,404);
+  const result=await (await report.fetch(request({report_type:'full'}),env)).json();
+  assert.equal(result.meta.wingman_saved,true);
+  assert.equal((await readWingmanReport(request({},'invalid'),env)).status,401);
+  const saved=await (await latest()).json();
+  assert.equal(saved.report_id,result.meta.report_id);
+  assert.equal(saved.summary,result.executive_summary);
+  await report.fetch(request({subject:'personal subject'}),env);
+  await report.fetch(request({report_type:'procurement'}),env);
+  assert.deepEqual(await (await latest()).json(),saved);
+  values.set('flags','[]');
+  assert.equal((await latest()).status,409);
 });

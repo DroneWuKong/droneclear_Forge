@@ -159,6 +159,10 @@
     max-width: 88%; padding: 11px 15px;
     border: 1px solid var(--border); line-height: 1.65;
   }
+  #source-pills { min-width:0; overflow-x:auto; white-space:nowrap; }
+  .evidence-list { display:grid; gap:6px; max-width:100%; margin:8px 0; font-size:12px; color:var(--g2); }
+  .evidence-list a, .evidence-list summary { color:var(--cyan); overflow-wrap:anywhere; cursor:pointer; }
+  .evidence-list p { white-space:pre-wrap; }
   .bubble.user {
     border-radius: 10px 2px 10px 10px;
     background: rgba(26,140,128,.15); border-color: rgba(45,212,191,.25);
@@ -729,6 +733,7 @@
   </div>
 </div>
 
+<script src="/static/wingman-evidence.js"></script>
 <script>
 // ─── STATE ────────────────────────────────────────────────────
 var mode       = 'wingman';
@@ -804,8 +809,13 @@ var STARTERS = [
 // ─── RAG INDEX ───────────────────────────────────────────────
 // Each entry: {cat, name, text, src, data}
 var ragIndex = [];
-var pieIndex = [];    // PIE flags for Wingman context injection
-var pieByKeyword = {}; // keyword → Set of flag ids
+var patternsCounts = {};
+const patterns = WingmanEvidence.create((...args) => fetch(...args), feeds => {
+  patternsCounts = Object.fromEntries(Object.entries(feeds).map(([name, data]) =>
+    [name, name === 'pie_brief' ? data?.date : data?.length]));
+  updateStats();
+  updateSourcePills();
+});
 var coData = null;    // forge_co_occurrence.json — part co-occurrence from real builds
 var mfgStatus = {};   // manufacturer slug → status record (forge_manufacturer_status.json)
 var coOccur = {};     // part name → {related_part: count} (forge_co_occurrence.json)
@@ -1015,112 +1025,9 @@ async function loadRAG() {
     }
   } catch(e) { console.warn('Orqa configs load skipped:', e.message); }
 
-  // ── Intel DB — articles, companies, programs ──────────────────────────────
-  try {
-    const [artRes, cosRes, progRes] = await Promise.all([
-      fetch('/api/data?type=intel_articles').then(r=>r.ok?r.json():null).then(e=>e&&e.data!==undefined?e.data:e).catch(()=>null),
-      fetch('/api/data?type=intel_companies').then(r=>r.ok?r.json():null).then(e=>e&&e.data!==undefined?e.data:e).catch(()=>null),
-      fetch('/api/data?type=intel_programs').then(r=>r.ok?r.json():null).then(e=>e&&e.data!==undefined?e.data:e).catch(()=>null),
-    ]);
-
-    let intelCount = 0;
-
-    // Articles — index by title + summary, prioritise recent
-    if (artRes?.ok) {
-      const articles = await artRes.json();
-      // Sort newest first, take top 300 (keeps RAG context fast)
-      const sorted = [...articles]
-        .filter(a => a.title)
-        .sort((a, b) => (b.pub_date || '').localeCompare(a.pub_date || ''));
-      const top = sorted.slice(0, 300);
-      for (const a of top) {
-        const tags  = a.entities?.tags || [];
-        const cos   = a.entities?.companies || [];
-        const text  = [
-          a.title,
-          tags.join(' '),
-          cos.join(' '),
-          (a.summary || a.body_text || '').slice(0, 400),
-        ].join(' ').toLowerCase();
-        ragIndex.push({
-          cat: 'intel_article',
-          name: a.title,
-          text,
-          data: {
-            title: a.title,
-            pub_date: a.pub_date || '',
-            site: a.site || '',
-            url: a.url || '',
-            tags,
-            companies: cos,
-            summary: a.summary || (a.body_text || '').slice(0, 300),
-          },
-        });
-        intelCount++;
-      }
-    }
-
-    // Companies — index name + tags + programs
-    if (cosRes?.ok) {
-      const companies = await cosRes.json();
-      for (const c of companies) {
-        const text = [c.name, ...(c.tags || []), ...(c.programs || [])].join(' ').toLowerCase();
-        ragIndex.push({
-          cat: 'intel_company',
-          name: c.name,
-          text,
-          data: c,
-        });
-        intelCount++;
-      }
-    }
-
-    // Programs — index name + tags + participants
-    if (progRes?.ok) {
-      const programs = await progRes.json();
-      for (const p of programs) {
-        const text = [p.name, ...(p.tags || []), ...(p.participants || [])].join(' ').toLowerCase();
-        ragIndex.push({
-          cat: 'intel_program',
-          name: p.name,
-          text,
-          data: p,
-        });
-        intelCount++;
-      }
-    }
-
-    if (intelCount > 0) {
-      ragStats.categories.add('intel');
-      if (!kbSources.includes('intel')) kbSources.push('intel');
-      console.log(`Intel DB loaded: ${intelCount} items (articles + companies + programs)`);
-    }
-  } catch(e) { console.warn('Intel DB load skipped:', e.message); }
-
   buildIDF(); // compute TF-IDF weights now that corpus is loaded
   buildComponentCache(); // build category lookup cache for validator
   updateStats();
-  // Load PIE flags for context injection (best-effort, non-blocking)
-  try {
-    const pieRes = await fetch('/api/data?type=flags');
-    const allPieFlags = await pieRes.json();
-    // Index high-value flags only (diversion_risk, supply_constraint, grayzone, supply_chain_risk)
-    const HIGH_VALUE = new Set(['diversion_risk','supply_constraint','grayzone','supply_chain_risk','compliance','contract_signal']);
-    pieIndex = allPieFlags.filter(f => HIGH_VALUE.has(f.flag_type));
-    // Build keyword index from title + component_id
-    for (const f of pieIndex) {
-      const keywords = [
-        ...(f.component_id||'').toLowerCase().split(/[-_]+/),
-        ...(f.entity_id||'').toLowerCase().split(/[-_]+/),
-        ...(f.title||'').toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/)
-      ].filter(w => w.length > 3);
-      for (const kw of keywords) {
-        if (!pieByKeyword[kw]) pieByKeyword[kw] = new Set();
-        pieByKeyword[kw].add(f.id);
-      }
-    }
-  } catch(e) { /* PIE unavailable */ }
-
   // Load co-occurrence data for build-validity Step 5 (best-effort, non-blocking)
   try {
     const coRes = await fetch('forge_co_occurrence.json');
@@ -1219,7 +1126,7 @@ function updateStats() {
   el('stat-handbook', ragStats.handbook || '—');
   el('stat-categories', ragStats.categories.size || '—');
   el('stat-firmware', ragStats.firmware || '—');
-  el('stat-intel', ragIndex.filter(r => r.cat === 'intel_article').length || '—');
+  el('stat-intel', patternsCounts.intel_articles ?? '—');
 }
 
 // ─── 1. QUERY EXPANSION — synonym/alias map ───────────────────
@@ -1406,7 +1313,7 @@ function intentToParams(intents) {
   if (primary === 'wiring')          { params.maxComp = 15; params.maxHb = 8;  params.lambdaMMR = 0.5; }
   if (primary === 'compliance')      { params.maxComp = 20; params.maxHb = 5;  params.lambdaMMR = 0.6; }
   if (primary === 'incompat')        { params.maxComp = 25; params.maxHb = 3;  params.lambdaMMR = 0.7; }
-  if (primary === 'intel')           { params.maxComp = 5;  params.maxHb = 3;  params.lambdaMMR = 0.7; params.boostCats = ['intel_article','intel_company','intel_program']; }
+  if (primary === 'intel')           { params.maxComp = 5;  params.maxHb = 3;  params.lambdaMMR = 0.7; }
   if (primary === 'firmware_version'){ params.maxComp = 10; params.maxHb = 6;  params.lambdaMMR = 0.8; }
   if (primary === 'validate')        { params.maxComp = 30; params.maxHb = 3;  params.lambdaMMR = 0.6; }
   return params;
@@ -1483,8 +1390,7 @@ function ragSearch(query, maxComponents, maxHandbook, contextHistory) {
   if (scored.length > 0) {
     const fwResults    = scored.filter(s => s.cat === 'firmware');
     const orqaResults  = scored.filter(s => s.cat === 'orqa_boards');
-    const intelResults = scored.filter(s => ['intel_article','intel_company','intel_program'].includes(s.cat));
-    const compResults  = scored.filter(s => s.cat !== 'firmware' && s.cat !== 'orqa_boards' && !['intel_article','intel_company','intel_program'].includes(s.cat));
+    const compResults  = scored.filter(s => s.cat !== 'firmware' && s.cat !== 'orqa_boards');
 
     // ── Firmware version matrix entries
     const fwvResults = scored.filter(s => s.cat === 'firmware_versions');
@@ -1626,50 +1532,6 @@ function ragSearch(query, maxComponents, maxHandbook, contextHistory) {
     ctx += '\n\n## RELEVANT HANDBOOK SECTIONS\n';
     for (const h of hScored) {
       ctx += `\n### ${h.title} (${h.src})\n${h.full.slice(0, 800)}\n`;
-    }
-  }
-
-  // ── Intel DB results: articles, companies, programs
-  if (typeof intelResults !== 'undefined' && intelResults.length > 0) {
-    const articles = intelResults.filter(s => s.cat === 'intel_article');
-    const companies = intelResults.filter(s => s.cat === 'intel_company');
-    const programs  = intelResults.filter(s => s.cat === 'intel_program');
-
-    if (articles.length > 0) {
-      ctx += '\n\n## RECENT INTEL ARTICLES\n';
-      ctx += `(From UAS-intel feed — ${articles.length} relevant articles)\n`;
-      for (const s of articles.slice(0, 8)) {
-        const d = s.data;
-        const date  = d.pub_date ? `[${d.pub_date}]` : '';
-        const tags  = d.tags?.length ? ` | tags: ${d.tags.join(', ')}` : '';
-        const cos   = d.companies?.length ? ` | entities: ${d.companies.join(', ')}` : '';
-        ctx += `\n${date} ${d.site?.toUpperCase() || 'UNKNOWN'}: ${d.title}${tags}${cos}\n`;
-        if (d.summary) ctx += `  ${d.summary.slice(0, 300)}\n`;
-        if (d.url)     ctx += `  Source: ${d.url}\n`;
-      }
-    }
-
-    if (companies.length > 0) {
-      ctx += '\n\n## TRACKED COMPANIES (INTEL)\n';
-      for (const s of companies.slice(0, 5)) {
-        const d = s.data;
-        ctx += `\n${d.name}`;
-        if (d.tags?.length)     ctx += ` | ${d.tags.join(', ')}`;
-        if (d.programs?.length) ctx += ` | programs: ${d.programs.join(', ')}`;
-        ctx += '\n';
-        if (d.sources?.length)  ctx += `  Sources: ${d.sources.slice(0,3).map(s => s.url || s).join(' | ')}\n`;
-      }
-    }
-
-    if (programs.length > 0) {
-      ctx += '\n\n## TRACKED PROGRAMS (INTEL)\n';
-      for (const s of programs.slice(0, 4)) {
-        const d = s.data;
-        ctx += `\n${d.name}`;
-        if (d.tags?.length)         ctx += ` | ${d.tags.join(', ')}`;
-        if (d.participants?.length)  ctx += ` | participants: ${d.participants.join(', ')}`;
-        ctx += '\n';
-      }
     }
   }
 
@@ -2230,37 +2092,6 @@ function buildAlternativesContext(query) {
   return '\nALTERNATIVES / SUBSTITUTES (cross-reference with pie_flags and mfg_status before recommending):\n' + blocks.join('\n\n') + '\n';
 }
 
-function buildPieContext(query) {
-  if (!pieIndex.length || !query) return '';
-  const words = query.toLowerCase().replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(w => w.length > 3);
-  // Score each flag by keyword overlap
-  const scores = {};
-  for (const word of words) {
-    const ids = pieByKeyword[word] || new Set();
-    for (const id of ids) {
-      scores[id] = (scores[id] || 0) + 1;
-    }
-  }
-  if (!Object.keys(scores).length) return '';
-  // Get top 3 flags by score, then severity
-  const sevOrd = {critical:0,high:1,warning:2,info:3};
-  const topFlags = pieIndex
-    .filter(f => scores[f.id])
-    .sort((a,b) => {
-      const scoreDiff = (scores[b.id]||0) - (scores[a.id]||0);
-      if (scoreDiff !== 0) return scoreDiff;
-      return (sevOrd[a.severity]||3) - (sevOrd[b.severity]||3);
-    })
-    .slice(0, 3);
-  if (!topFlags.length) return '';
-  const lines = topFlags.map(f => {
-    const sev = f.severity.toUpperCase();
-    const detail = (f.detail||'').slice(0,200);
-    return `[${sev}] ${f.flag_type}: ${f.title}${detail ? '\n  ' + detail : ''}`;
-  });
-  return '\nPIE INTELLIGENCE (supply chain / compliance signals relevant to this query):\n' + lines.join('\n') + '\n';
-}
-
 function buildCooccurrenceContext(query) {
   if (!coData || !coData.cooccurrence || !query) return '';
   const q = query.toLowerCase();
@@ -2372,7 +2203,7 @@ KNOWLEDGE BASE:
 ${FALLBACK_KB}
 ${kbData !== FALLBACK_KB ? kbData : ''}
 ${validationCtx ? validationCtx : ''}
-${ragCtx ? '\nRELEVANT DB ENTRIES:' + ragCtx : ''}${buildManufacturerContext(query)}${buildAlternativesContext(query)}${buildPieContext(query)}${buildCooccurrenceContext(query)}
+${ragCtx ? '\nRELEVANT DB ENTRIES:' + ragCtx : ''}${buildManufacturerContext(query)}${buildAlternativesContext(query)}${buildCooccurrenceContext(query)}
 ${imageInstructions}`;
 }
 
@@ -2380,6 +2211,7 @@ ${imageInstructions}`;
 document.addEventListener('DOMContentLoaded', () => {
   renderStarters();
   renderFileList();
+  patterns.refresh();
   loadRAG(); // fire and forget — UI works immediately with fallback
 
   // Auto-backfill: push any locally stored queries to the server query-log
@@ -2434,6 +2266,9 @@ function updateSourcePills() {
   const el = document.getElementById('source-pills');
   const pills = [];
   pills.push({ src: 'fallback', label: 'fallback' });
+  if (patternsCounts.intel_articles) pills.push({ src:'intel', label:'Articles ('+patternsCounts.intel_articles+')' });
+  if (patternsCounts.flags) pills.push({ src:'flags', label:'Flags ('+patternsCounts.flags+')' });
+  if (patternsCounts.pie_brief) pills.push({ src:'brief', label:'Brief '+patternsCounts.pie_brief.slice(0,10) });
   if (ragStats.components > 0) pills.push({ src: 'parts-db', label: `parts-db (${ragStats.components})` });
   if (ragStats.handbook > 0)   pills.push({ src: 'handbook', label: `handbook (${ragStats.handbook})` });
   if (ragStats.platforms > 0)  pills.push({ src: 'platforms', label: `platforms (${ragStats.platforms})` });
@@ -2698,7 +2533,7 @@ async function send() {
   showThinking();
 
   // Keep recent turns within provider token limits
-  const recentMessages = messages.slice(-6);
+  const recentMessages = messages.slice(-6).filter(m=>!m.ownerOnly);
   const apiMessages = recentMessages.map(m => ({ role: m.role, content: Array.isArray(m.content) && m.content.length ? m.content : [{ type: 'text', text: m.text || '' }] }));
 
   try {
@@ -2723,10 +2558,18 @@ async function send() {
     }
 
     let text = '', searched = false, answerModel = '';
+    const shared = !activeKey && proxySecret;
+    const previous = recentMessages.slice(0,-1).reverse().find(m=>m.role==='user')?.text;
+    const inquiry = previous && WingmanEvidence.relevant(previous) &&
+      /^(what about|and |which |how many|when |why |who |what was|tell me more|source|cite|that |it )/i.test(txt)
+      ? txt + ' ' + previous : txt;
+    const selected = provider;
+    const evidence = await patterns.evidence(inquiry, shared);
+    if (provider !== selected || (shared && proxySecret !== shared)) throw new Error('Access settings changed. Please resend your question.');
+    const {prompt, sources} = WingmanEvidence.pack(evidence, buildPrompt(txt, hasImages));
 
     if (provider === 'gemini') {
       // ═══ GEMINI API ═══
-      const sysPrompt = buildPrompt(txt, hasImages);
       const geminiMessages = [];
       // Convert conversation history to Gemini format
       for (const m of recentMessages) {
@@ -2745,7 +2588,7 @@ async function send() {
       }
 
       const geminiBody = {
-        systemInstruction: { parts: [{ text: sysPrompt.slice(0, 6000) }] },
+        systemInstruction: { parts: [{ text: prompt }] },
         contents: geminiMessages,
         generationConfig: { maxOutputTokens: 4096, temperature: 0.7, thinkingConfig: { thinkingBudget: 0 } },
         tools: [{ google_search: {} }],
@@ -2784,10 +2627,9 @@ async function send() {
 
     } else if (provider === 'codex' || provider === 'groq') {
       const automatic = provider === 'codex';
-      const sysPrompt = buildPrompt(txt, hasImages);
-      const chatMessages = [{ role: 'system', content: sysPrompt.slice(0, 3000) }];
+      const chatMessages = [{ role: 'system', content: prompt }];
       // Keep the last 4 turns within the shared input budget
-      const chatHistory = messages.slice(-4);
+      const chatHistory = recentMessages.slice(-4);
       for (const m of chatHistory) {
         const role = m.role === 'assistant' ? 'assistant' : 'user';
         let content = '';
@@ -2800,6 +2642,10 @@ async function send() {
         // Keep the current question intact. Oversized requests fail explicitly at the proxy.
         if (content) chatMessages.push({role, content: m === msg ? content : content.slice(0, 800)});
       }
+      // Leave space for the proxy envelope. Drop older turns before current evidence.
+      const bytes = () => new TextEncoder().encode(JSON.stringify(chatMessages)).length;
+      while (chatMessages.length > 2 && bytes() > 32000) chatMessages.splice(1,1);
+      if (bytes() > 32000) throw new Error('Question and sources exceed the text limit. Please shorten the question.');
       const groqBody = {
         model: 'openai/gpt-oss-120b',
         messages: chatMessages,
@@ -2854,7 +2700,7 @@ async function send() {
       const claudeBody = {
         model: 'claude-sonnet-4-6',
         max_tokens: 4096,
-        system: buildPrompt(txt, hasImages).slice(0, 6000),
+        system: prompt,
         messages: useProxy ? apiMessages.map(m => ({ role: m.role, content: m.content.map(c => c.text || '').join('\n') })) : apiMessages,
       };
       if (useProxy) delete claudeBody.model; // Server selects its configured allowlisted model.
@@ -2873,7 +2719,10 @@ async function send() {
       }
     }
 
-    messages.push({ role: 'assistant', content: [], text: text || 'No response.', searched, answerModel });
+    const citations = WingmanEvidence.citations(text, sources);
+    const unverified = sources.length > 0 && !citations.length;
+    messages.push({ role: 'assistant', content: [], text: text || 'No response.', searched, answerModel,
+      citations, unverified, unavailable:evidence.missing, ownerOnly:sources.some(s=>s.kind==='Owner report') });
     trackQuery(txt, hasImages, (text || '').length);
   } catch (err) {
     messages.push({ role: 'assistant', content: [], text: `Error: ${err.message}`, searched: false });
@@ -2961,6 +2810,34 @@ function renderMessages() {
         bubble.textContent = msg.text;
       }
       row.appendChild(bubble);
+
+      if (msg.citations?.length || msg.unverified || msg.unavailable?.length) {
+        const refs = document.createElement('div');
+        refs.className = 'evidence-list';
+        for (const source of msg.citations) {
+          const label = '['+source.ref+'] '+source.kind+' · '+
+            (source.date ? source.basis+' '+source.date : 'Source date unavailable')+' · '+source.title;
+          if (source.url) {
+            const a = document.createElement('a');
+            a.href = source.url;
+            a.target = '_blank';
+            a.rel = 'noopener noreferrer';
+            a.textContent = label;
+            refs.appendChild(a);
+          } else {
+            const item = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = label;
+            const body = document.createElement('p');
+            body.textContent = [source.id, source.detail].filter(Boolean).join('\n');
+            item.append(summary, body);
+            refs.appendChild(item);
+          }
+        }
+        if (msg.unverified) refs.append('Unverified answer. The model did not cite a supplied record.');
+        if (msg.unavailable?.length) refs.append('Unavailable — '+msg.unavailable.join(', '));
+        row.appendChild(refs);
+      }
 
       // Feedback buttons on assistant messages
       if (msg.role === 'assistant' && msg.text.length > 50) {
