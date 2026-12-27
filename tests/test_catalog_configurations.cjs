@@ -1587,3 +1587,17 @@ test('a mixed aircraft and ESC listing never supplies the board or aircraft mass
     assert.equal(changed.catalog_review,undefined);
   }
 });
+
+test('Roma F5 V2 full HD kit mass is scoped to the matching frame and assembly', () => {
+  const id = 'FRM-1170';
+  const [kit] = staged(input(id,{manufacturer:'Diatone'}));
+  assert.equal(values.weight(kit),157);
+  assert.match(values.weightNote(kit),/all frame parts/);
+  assert.deepEqual(kit.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+  assert.ok(kit.catalog_references.includes(parts[id].references[0]));
+  for (const mismatch of [{name:parts[id].name.replace('HD','Analog')},
+    {name:parts[id].name.replace('V2','V1')},{manufacturer:'Other'},{schema_data:{weight_g:140}}]) {
+    const [unverified] = staged(input(id,{manufacturer:'Diatone',...mismatch}));
+    assert.equal(unverified.catalog_review,undefined);
+  }
+});
