@@ -141,3 +141,62 @@ test('only explicitly assigned verified partner accounts can review without gain
     assert.equal((await call(path+'/products',{cookie:reviewer.cookie})).status,404);
   }finally{await runtime.dispose()}
 });
+
+test('verified reviewer sees submitted supplier terms and can publish only the reviewed offer for a visible product',async()=>{
+  const {runtime,db}=await partnerRuntime();
+  const call=client(runtime);
+  try{
+    const supplier=await signup(call,db,'supplier@example.com');
+    const reviewer=await signup(call,db,'reviewer@example.com');
+    const org=supplier.account.organizationId, base='/organizations/'+org;
+    const submit=(path,input)=>call(base+path,{method:'POST',cookie:supplier.cookie,input});
+    const queue=async()=>{const r=await call('/partner-reviews',{cookie:reviewer.cookie});assert.equal(r.status,200);return (await r.json()).offers};
+    const listed=async()=> (await call('/offers?manufacturer_id='+org+'&product_id=motor-1')).json();
+    const approve=(path,digest)=>runtime.dispatchFetch(origin+'/api/ecosystem/v1'+base+path+'/publish',{
+      method:'POST',headers:{Origin:origin,Cookie:reviewer.cookie,...(digest?{'If-Match':'"'+digest+'"'}:{})},
+    });
+    await db.prepare("INSERT INTO ecosystem_partner_reviewers (account_id,status,assigned_by,assigned_at_ms) SELECT account_id,'ACTIVE','fixture',? FROM ecosystem_partner_accounts WHERE email=?")
+      .bind(Date.now(),'reviewer@example.com').run();
+    await call('/auth/verify-email',{method:'POST',cookie:reviewer.cookie,input:{token:reviewer.token}});
+    const now=Date.now(), offer={offerId:'offer-1',supplierId:org,productManufacturerId:org,productId:'motor-1',productRevision:'r1',
+      currency:'USD',unitPriceMinor:1299,availableQuantity:100,leadTimeDays:4,validAtMs:now-1000,validUntilMs:now+3600000,evidenceRefs:['erp:offer-1'],sponsored:false};
+    const path='/offers/'+offer.offerId;
+    assert.equal((await submit('/offers',{...offer,supplierId:reviewer.account.organizationId})).status,400);
+    assert.equal((await submit('/offers',offer)).status,201);
+    assert.equal((await submit(path+'/review')).status,403);
+    await call('/auth/verify-email',{method:'POST',cookie:supplier.cookie,input:{token:supplier.token}});
+    assert.deepEqual(await queue(),[]);
+    assert.equal((await submit(path+'/review')).status,200);
+    assert.equal((await call('/partner-reviews',{cookie:supplier.cookie})).status,403);
+    assert.equal((await submit(path+'/publish')).status,403);
+    const [first]=await queue();
+    assert.equal(first.organizationId,org);
+    assert.equal(first.productVisible,false);
+    assert.equal((await approve(path,first.offer.offerDigest)).status,409);
+    assert.deepEqual((await listed()).offers,[]);
+
+    const product={productId:'motor-1',revision:'r1',manufacturerName:'Example OEM',partNumber:'M-42',name:'Motor',category:'MOTOR',
+      compatibilityTags:[],lifecycle:'ACTIVE',evidenceRefs:['datasheet:motor-1'],description:'Complete component',productKind:'COMPONENT',completionState:'COMPLETE'};
+    assert.equal((await submit('/products',product)).status,201);
+    assert.equal((await submit('/products/motor-1/r1/review')).status,200);
+    assert.equal((await approve('/products/motor-1/r1')).status,200);
+    assert.equal((await queue())[0].productVisible,true);
+    assert.equal((await submit(path+'/request-changes')).status,200);
+    assert.deepEqual(await queue(),[]);
+    assert.equal((await submit('/offers',{...offer,unitPriceMinor:1500})).status,201);
+    assert.equal((await submit(path+'/review')).status,200);
+    assert.equal((await approve(path,first.offer.offerDigest)).status,412);
+    assert.deepEqual((await listed()).offers,[]);
+    const [current]=await queue();
+    assert.equal((await approve(path,current.offer.offerDigest)).status,200);
+    assert.deepEqual(await queue(),[]);
+    assert.equal((await listed()).offers[0].unitPriceMinor,1500);
+    assert.equal((await (await call(base+'/offers',{cookie:supplier.cookie})).json()).offers[0].customerVisible,true);
+    assert.equal((await call(base+path+'/withdraw',{method:'POST',cookie:reviewer.cookie,input:{reason:'Retired'}})).status,200);
+    assert.deepEqual((await listed()).offers,[]);
+    const expired={...offer,offerId:'expired',validAtMs:now-2000,validUntilMs:now-1000};
+    assert.equal((await submit('/offers',expired)).status,201);
+    assert.equal((await submit('/offers/expired/review')).status,200);
+    assert.equal((await approve('/offers/expired')).status,409);
+  }finally{await runtime.dispose()}
+});

@@ -11,6 +11,11 @@
     #record-dialog{width:min(30rem,calc(100% - 32px));padding:24px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
     #record-dialog::backdrop{background:rgb(0 0 0 / .72)}
     #record-dialog .actions{margin-top:20px;justify-content:flex-end}
+    #review-queue{margin-top:16px;overflow-wrap:anywhere;grid-template-columns:minmax(0,1fr)}
+    #review-queue .actions,.publication-dialog .actions{margin-top:16px}
+    .offer-evidence{margin-top:12px}.offer-evidence summary{color:var(--accent);cursor:pointer;padding:10px 0}
+    .publication-dialog{width:min(30rem,calc(100% - 32px));padding:24px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+    .publication-dialog::backdrop{background:rgb(0 0 0 / .72)}
   </style>
 </head>
 <body>
@@ -19,7 +24,13 @@
   <header><div><span class="kicker">Prismo ecosystem · Forge</span><h1>Partner Portal</h1><p>Revise drafts, publish traceable product truth, monitor imports, and connect inventory systems without turning a catalog action into a purchase or manufacturing order.</p></div><span class="badge" id="identity">CHECKING ACCESS…</span></header>
   <div class="notice" id="access-note" hidden><strong>Partner writes require Cloudflare Access.</strong> The shared private-page password can display this page, but it cannot create an organization or change a catalog. Sign in through the configured Access application.</div>
 
-  <section id="reviewer-panel" hidden><span class="kicker">Forge review queue</span><h2>Partner products awaiting publication</h2><p class="meta">Review the product evidence and BOM. Publication blocks incomplete listings and unresolved assembly components.</p><div class="cards" id="review-queue"></div></section>
+  <section id="reviewer-panel" hidden>
+    <span class="kicker">Forge review queue</span>
+    <h2>Products and offers awaiting publication</h2>
+    <p class="meta">Check the evidence, linked product revision and commercial terms before approving a listing.</p>
+    <button type="button" class="secondary" id="review-refresh">Refresh queue</button>
+    <div class="cards" id="review-queue" aria-live="polite"></div>
+  </section>
   <nav class="tabs" aria-label="Portal sections">
     <button type="button" data-tab="catalog" aria-selected="true">My catalog</button>
     <button type="button" data-tab="imports">Imports</button>
@@ -44,6 +55,7 @@
         <div class="field"><label for="file">JSON or CSV file</label><input id="file" type="file" accept=".json,.csv,application/json,text/csv"></div>
         <div class="actions"><button id="template" class="secondary" type="button">Download template</button><button id="preflight" class="secondary" type="button">Run preflight</button><button id="upload" type="button">Queue import</button></div>
       </div>
+      <p id="offer-help" class="meta" hidden>Supplier ID comes from your workspace. Check the manufacturer, product ID and revision against the published listing. Replace the sample price, stock, dates and evidence before submitting. Prices use minor currency units, such as cents for USD.</p>
       <div class="field"><label for="records">Records (JSON array)</label><textarea id="records" spellcheck="false">[]</textarea></div>
       <p class="meta" id="record-summary">0 records · 2 MB request limit · 10,000 record ceiling</p>
       <span class="boundary">Every import creates or updates DRAFT records only. Reviewed and published records cannot be overwritten; create a new revision, or send a reviewed draft back for changes.</span>
@@ -88,6 +100,7 @@
     </form>
   </dialog>
 </main>
+<script src="/static/partner-review.js"></script>
 <script>
   const $=id=>document.getElementById(id);const api='/private/api/ecosystem/v1';
   const state={me:null,org:'',records:{PRODUCTS:[],BOMS:[],OFFERS:[]},pollers:new Map()};
@@ -138,7 +151,7 @@
       copy.supersedesRevision=copy.revision;
       copy.revision=revision;
     }
-    $('resource').value=resource;
+    $('resource').value=resource;$('offer-help').hidden=resource!=='OFFERS';
     $('records').value=JSON.stringify([copy],null,2);
     updateSummary();
     window.scrollTo({top:$('records').getBoundingClientRect().top+scrollY-100,behavior:'smooth'});
@@ -159,6 +172,7 @@
         const value=await call(path,options);
         show(action.toUpperCase(),value);
         await loadCatalog();
+        if(state.me?.platformReviewer)await loadReviewQueue();
       }catch(error){show('ACTION REJECTED',error.value||{error:error.message},'error')}
     };
   }
@@ -170,20 +184,29 @@
   async function loadTeam(){if(!state.org)return;try{const value=await call(`/organizations/${encodeURIComponent(state.org)}/members`),target=$('members-list');target.replaceChildren();(value.members||[]).forEach(member=>{const card=node('div','card');card.append(node('strong','',member.email||member.access_subject),node('div','meta',`${member.role} · ${member.status}`));target.append(card)});(value.invitations||[]).forEach(invite=>{const card=node('div','card');card.append(node('strong','',invite.email),node('div','meta',`${invite.role} · PENDING`),button('Revoke invitation',async()=>{try{show('INVITATION REVOKED',await call(`/organizations/${encodeURIComponent(org())}/invitations/${encodeURIComponent(invite.invitation_id)}/revoke`,{method:'POST'}));await loadTeam()}catch(error){show('REVOKE FAILED',error.value||{error:error.message},'error')}},'danger'));target.append(card)});if(!target.children.length)target.append(node('div','empty','No members or pending invitations.'))}catch(error){$('members-list').replaceChildren(node('div','empty error',error.message))}}
   async function loadCredentials(){if(!state.org)return;try{const value=await call(`/organizations/${encodeURIComponent(state.org)}/api-credentials`),target=$('credentials-list');target.replaceChildren();(value.credentials||[]).forEach(credential=>{const card=node('div','card');card.append(node('strong','',credential.name),node('div','meta',`${credential.role} · ${credential.status} · ${credential.scopes.join(', ')}`),node('div','meta',`Prefix ${credential.keyPrefix}… · last used ${formatTime(credential.lastUsedAtMs)}`));if(credential.status==='ACTIVE')card.append(button('Revoke credential',async()=>{if(!confirm(`Revoke ${credential.name}? Connected systems will stop authenticating.`))return;try{show('CREDENTIAL REVOKED',await call(`/organizations/${encodeURIComponent(org())}/api-credentials/${encodeURIComponent(credential.credentialId)}/revoke`,{method:'POST'}));await loadCredentials()}catch(error){show('REVOKE FAILED',error.value||{error:error.message},'error')}},'danger'));target.append(card)});if(!target.children.length)target.append(node('div','empty','No service credentials.'))}catch(error){$('credentials-list').replaceChildren(node('div','empty error',error.message))}}
   async function refreshWorkspace(){if(!state.org)return;await Promise.all([loadCatalog(),loadImports(),loadTeam(),loadCredentials()])}
-  async function loadReviewQueue(){try{const value=await call('/partner-reviews'),target=$('review-queue');target.replaceChildren();
-    for(const item of value.products||[]){const card=node('article','card');card.append(node('h3','',item.product.name),node('div','meta',`${item.organizationName} · ${item.productId} · ${item.revision}`));
-      card.append(button('Inspect product and BOM',async()=>{try{const readiness=await call(`/organizations/${encodeURIComponent(item.organizationId)}/products/${encodeURIComponent(item.productId)}/${encodeURIComponent(item.revision)}/completeness`);show('PRODUCT REVIEW',{product:item.product,readiness,boms:await call(`/organizations/${encodeURIComponent(item.organizationId)}/boms`)})}catch(error){show('REVIEW FAILED',error.message,'error')}}));
-      card.append(button('Approve publication',async()=>{if(!confirm('Publish this complete product after reviewing its evidence and BOM?'))return;try{show('PRODUCT PUBLISHED',await call(`/organizations/${encodeURIComponent(item.organizationId)}/products/${encodeURIComponent(item.productId)}/${encodeURIComponent(item.revision)}/publish`,{method:'POST'}));await loadReviewQueue()}catch(error){show('PUBLICATION BLOCKED',error.value||error.message,'error')}}));target.append(card)}
-    if(!target.children.length)target.append(node('div','empty','No submitted partner products await review.'));
-  }catch(error){$('review-queue').replaceChildren(node('div','empty',error.message))}}
+  const loadReviewQueue = createPartnerReviewQueue({state, call, show, button, node, loadCatalog});
   async function loadIdentity(){try{const value=await call('/me');state.me=value;$('identity').textContent=value.email||value.subject;$('access-note').hidden=true;const select=$('org-select');select.replaceChildren();select.append(new Option('Choose an organization',''));(value.organizations||[]).forEach(item=>select.append(new Option(`${item.name} · ${item.role}`,item.organizationId)));if(value.organizations?.length){state.org=value.organizations[0].organizationId;select.value=state.org;await refreshWorkspace()}if(value.platformReviewer){$('reviewer-panel').hidden=false;await loadReviewQueue()}show('ACCESS VERIFIED',value)}catch(error){$('identity').textContent='ACCESS REQUIRED';$('access-note').hidden=false;show('ACCESS REQUIRED',error.value||{error:error.message},'error')}}
   function parseCsv(text){const rows=[];let row=[],cell='',quoted=false;for(let i=0;i<text.length;i++){const char=text[i];if(quoted){if(char==='"'&&text[i+1]==='"'){cell+='"';i++}else if(char==='"')quoted=false;else cell+=char}else if(char==='"')quoted=true;else if(char===','){row.push(cell);cell=''}else if(char==='\n'){row.push(cell);rows.push(row);row=[];cell=''}else if(char!=='\r')cell+=char}row.push(cell);if(row.some(value=>value!==''))rows.push(row);if(rows.length<2)throw new Error('CSV requires a header and at least one row');const headers=rows.shift().map(clean);return rows.map(values=>Object.fromEntries(headers.map((header,index)=>{const raw=clean(values[index]);if(!raw)return[header,''];try{return[header,JSON.parse(raw)]}catch{return[header,raw]}})))}
-  const templates=()=>({PRODUCTS:[{productId:'motor-1',revision:'r1',manufacturerName:'Example OEM',partNumber:'MOTOR-42',name:'Example Motor',category:'MOTOR',compatibilityTags:['voltage:6s'],lifecycle:'ACTIVE',evidenceRefs:['https://example.com/datasheet.pdf']}],BOMS:[{bomId:'airframe-bom-1',revision:'r1',productId:'airframe-1',productRevision:'r1',lines:[{lineId:'motor-line',slot:'motor-fl',quantity:1,manufacturerId:'example-oem',productId:'motor-1',productRevision:'r1',requiredCompatibilityTags:['voltage:6s'],substitutionsAllowed:true}],evidenceRefs:['https://example.com/drawing.pdf']}],OFFERS:[{offerId:'offer-1',supplierId:state.org||'example-supplier',productManufacturerId:'example-oem',productId:'motor-1',productRevision:'r1',currency:'USD',unitPriceMinor:1299,availableQuantity:100,leadTimeDays:4,validAtMs:Date.now(),validUntilMs:Date.now()+2592000000,evidenceRefs:['erp:offer-1'],sponsored:false}]});
+  const templates=()=>({PRODUCTS:[{productId:'motor-1',revision:'r1',manufacturerName:'Example OEM',partNumber:'MOTOR-42',name:'Example Motor',category:'MOTOR',compatibilityTags:['voltage:6s'],lifecycle:'ACTIVE',evidenceRefs:['https://example.com/datasheet.pdf']}],BOMS:[{bomId:'airframe-bom-1',revision:'r1',productId:'airframe-1',productRevision:'r1',lines:[{lineId:'motor-line',slot:'motor-fl',quantity:1,manufacturerId:'example-oem',productId:'motor-1',productRevision:'r1',requiredCompatibilityTags:['voltage:6s'],substitutionsAllowed:true}],evidenceRefs:['https://example.com/drawing.pdf']}],OFFERS:supplierOfferTemplate(state.org, state.records)});
   document.querySelectorAll('[data-tab]').forEach(tab=>tab.addEventListener('click',()=>{document.querySelectorAll('[data-tab]').forEach(item=>item.setAttribute('aria-selected',String(item===tab)));document.querySelectorAll('[data-panel]').forEach(panel=>panel.hidden=panel.dataset.panel!==tab.dataset.tab)}));
-  $('org-select').addEventListener('change',async event=>{state.org=event.target.value;await refreshWorkspace()});
-  $('records').addEventListener('input',updateSummary);$('resource').addEventListener('change',()=>{$('records').value=JSON.stringify(templates()[$('resource').value],null,2);updateSummary()});
+  $('org-select').addEventListener('change',async event=>{
+    state.org=event.target.value;
+    state.records={PRODUCTS:[],BOMS:[],OFFERS:[]};
+    $('records-list').replaceChildren();
+    if($('resource').value==='OFFERS'){
+      $('records').value='[]';
+      $('file').value='';
+      updateSummary();
+    }
+    await refreshWorkspace();
+    if(state.org && $('resource').value==='OFFERS' && $('records').value==='[]'){
+      $('records').value=JSON.stringify(templates().OFFERS,null,2);
+      updateSummary();
+    }
+  });
+  $('records').addEventListener('input',updateSummary);$('resource').addEventListener('change',()=>{$('offer-help').hidden=$('resource').value!=='OFFERS';$('records').value=JSON.stringify(state.org?templates()[$('resource').value]:[],null,2);updateSummary()});
   $('file').addEventListener('change',async event=>{try{const file=event.target.files[0];if(!file)return;const text=await file.text(),records=file.name.toLowerCase().endsWith('.csv')?parseCsv(text):JSON.parse(text);if(!Array.isArray(records))throw new Error('File must contain an array of records');$('records').value=JSON.stringify(records,null,2);updateSummary();show('FILE LOADED',{name:file.name,records:records.length,size:file.size})}catch(error){show('FILE REJECTED',{error:error.message},'error')}});
-  $('template').addEventListener('click',()=>{const resource=$('resource').value,blob=new Blob([JSON.stringify(templates()[resource],null,2)],{type:'application/json'}),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`forge-${resource.toLowerCase()}-template.json`;link.click();URL.revokeObjectURL(link.href)});
+  $('template').addEventListener('click',()=>{if(!state.org){show('CHOOSE A WORKSPACE','Select a workspace before downloading a template.');return}const resource=$('resource').value,blob=new Blob([JSON.stringify(templates()[resource],null,2)],{type:'application/json'}),link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=`forge-${resource.toLowerCase()}-template.json`;link.click();URL.revokeObjectURL(link.href)});
   $('preflight').addEventListener('click',async()=>{const button=$('preflight');setBusy(button,true,'Validating…');try{const records=parseRecords(),value=await call(`/organizations/${encodeURIComponent(org())}/catalog-imports/preflight`,{method:'POST',body:JSON.stringify({resource:$('resource').value,records})});show('PREFLIGHT PASSED',value,'good')}catch(error){show('PREFLIGHT FAILED',error.value||{error:error.message},'error')}finally{setBusy(button,false)}});
   $('upload').addEventListener('click',async()=>{const button=$('upload');setBusy(button,true,'Validating…');try{const records=parseRecords(),payload={resource:$('resource').value,records};await call(`/organizations/${encodeURIComponent(org())}/catalog-imports/preflight`,{method:'POST',body:JSON.stringify(payload)});setBusy(button,true,'Queueing…');const importId=`import-${crypto.randomUUID()}`,value=await call(`/organizations/${encodeURIComponent(org())}/catalog-imports`,{method:'POST',body:JSON.stringify({...payload,importId})});show('IMPORT QUEUED',value,'good');await loadImports();pollImport(importId)}catch(error){show('IMPORT REJECTED',error.value||{error:error.message},'error')}finally{setBusy(button,false)}});
   $('invite').addEventListener('click',async()=>{try{const value=await call(`/organizations/${encodeURIComponent(org())}/invitations`,{method:'POST',body:JSON.stringify({email:$('invite-email').value,role:$('invite-role').value})});show('INVITATION CREATED',value);await loadTeam()}catch(error){show('INVITATION REJECTED',error.value||{error:error.message},'error')}});
