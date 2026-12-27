@@ -35,7 +35,7 @@ const {chromium} = require('playwright');
     const datasets={};
     for(const name of ['suppliers','offers','changes','fx','health'])datasets[name]=JSON.parse(fs.readFileSync(path.join(root,`data/suppliers/${name}.v1.json`),'utf8'));
     datasets.offers.offers=[{offer_id:'test-offer',supplier_id:'SUP-DE-FPV24',part_id:part.pid,
-      identity:{name:'Test component <script>alert(1)</script>'},price:{amount:'10.00',currency:'EUR',tax:'unknown',pack_quantity:null},
+      identity:{name:'Test component <script>alert(1)</script>'},price:{amount:'10.00',amount_max:'20.00',currency:'EUR',tax:'unknown',pack_quantity:null},
       availability:{status:'in_stock',quantity:10,quantity_kind:'lower_bound_exclusive',lead_time_days:null},ships_from:[],
       observed_at:now.toISOString(),expires_at:new Date(+now+72*3600000).toISOString(),source_url:'https://www.fpv24.com/en/test/component'}];
     datasets.fx={date,rates:{EUR:'1',USD:'1.15'}};
@@ -49,7 +49,8 @@ const {chromium} = require('playwright');
     await page.route('**/data/suppliers/*.json',route=>route.fulfill({contentType:'application/json',body:bodies[new URL(route.request().url()).pathname.split('/').pop()]}));
     await page.reload();await page.waitForSelector('.supplier-offer');
     await page.locator('[data-supplier-currency]').selectOption('USD');
-    assert.match(await page.locator('.supplier-price').textContent(),/11\.50/);
+    assert.match(await page.locator('.supplier-price').textContent(),/11\.50.*–.*23\.00/);
+    assert.match(await page.locator('.supplier-offer').textContent(),/Original .*10\.00.*–.*20\.00/);
     assert.match(await page.locator('.supplier-offer').textContent(),/more than 10/);
     assert.equal(await page.locator('.supplier-offer script').count(),0);
     await page.locator('#supplier-availability').selectOption('out_of_stock');
@@ -112,7 +113,7 @@ const {chromium} = require('playwright');
     await page.goto(base+'/builder/?category='+encodeURIComponent(category),{waitUntil:'domcontentloaded'});
     await page.locator(`.part-card[data-pid=${JSON.stringify(part.pid)}] .part-details`).click();
     await page.waitForSelector('#builder-supplier-offers .supplier-offer');
-    assert.match(await page.locator('#builder-supplier-offers .supplier-price').textContent(),/11\.50/);
+    assert.match(await page.locator('#builder-supplier-offers .supplier-price').textContent(),/11\.50.*–.*23\.00/);
     assert.equal(errors.length,0,errors.join('\n'));
     console.log('PASS supplier directory, mobile layout, currency choice, stock filter, escaped source text, and Builder offer panel');
   } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}

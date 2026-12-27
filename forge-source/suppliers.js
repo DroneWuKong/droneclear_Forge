@@ -14,16 +14,26 @@
   }
   function convert(price, currency, fx, now=Date.now()) {
     if (price?.amount == null || !price.currency || !Number.isFinite(Number(price.amount))) return null;
-    if (!currency || currency==='original' || currency === price.currency) return {amount:Number(price.amount),currency:price.currency,converted:false};
+    const value={amount:Number(price.amount),currency:price.currency,converted:false};
+    if (price.amount_max != null) {
+      value.amount_max=Number(price.amount_max);
+      if (!Number.isFinite(value.amount_max) || value.amount_max<=value.amount) return null;
+    }
+    if (!currency || currency==='original' || currency === price.currency) return value;
     if (!rateAvailable(fx,now)) return null;
     const from=Number(fx.rates[price.currency]), to=Number(fx.rates[currency]);
     if (!(from>0 && to>0)) return null;
-    return {amount:Number(price.amount)/from*to,currency,converted:true,date:fx.date};
+    value.amount=value.amount/from*to;
+    if (value.amount_max!=null) value.amount_max=value.amount_max/from*to;
+    return {...value,currency,converted:true,date:fx.date};
   }
   function format(value) {
     if (!value) return 'Price not provided';
-    try { return new Intl.NumberFormat(undefined,{style:'currency',currency:value.currency}).format(value.amount); }
-    catch { return `${value.amount} ${value.currency}`; }
+    const amounts=value.amount_max==null?[value.amount]:[value.amount,value.amount_max];
+    try {
+      const money=new Intl.NumberFormat(undefined,{style:'currency',currency:value.currency});
+      return amounts.map(money.format).join('–');
+    } catch { return `${amounts.join('–')} ${value.currency}`; }
   }
   function stock(offer, now=Date.now()) {
     if (!fresh(offer,now)) return 'Stale observation';
@@ -33,6 +43,7 @@
   }
   function comparable(a,b,currency,fx,now=Date.now()) {
     return Boolean(a.part_id && a.part_id===b.part_id && a.price.pack_quantity && a.price.pack_quantity===b.price.pack_quantity
+      && a.price.amount_max==null && b.price.amount_max==null
       && a.price.tax!=='unknown' && a.price.tax===b.price.tax && fresh(a,now) && fresh(b,now)
       && convert(a.price,currency,fx,now) && convert(b.price,currency,fx,now)
       && convert(a.price,currency,fx,now).currency===convert(b.price,currency,fx,now).currency);
@@ -92,7 +103,7 @@
       <p><a href="/suppliers/?supplier=${encodeURIComponent(offer.supplier_id)}">${escape(supplier?.name || offer.supplier_id)}</a> · ${escape(supplier?.country || 'Location unknown')}</p>
       <p class="supplier-price">${escape(format(displayed))}</p>
       ${displayed?.converted?`<p>Original ${escape(format(original))} · ECB reference ${escape(displayed.date)}</p>`:''}
-      ${currency!=='original' && currency!==offer.price.currency && !converted?'<p>Conversion unavailable; original price shown.</p>':''}
+      ${original && !converted?'<p>Conversion unavailable; original price shown.</p>':''}
       <p>${escape(stock(offer))} · VAT ${escape(offer.price.tax)} · Dispatch location ${escape(offer.ships_from?.join(', ') || 'not reported')}</p>
       <p>Observed ${escape(offer.observed_at)}${offer.availability.lead_time_days==null?' · Lead time not provided':` · Lead time ${escape(offer.availability.lead_time_days)} days`}</p>
       ${!offer.part_id?'<p>Component match awaiting review.</p>':''}

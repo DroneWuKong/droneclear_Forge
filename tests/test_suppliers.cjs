@@ -18,6 +18,26 @@ test('conversion preserves original and uses dated reference cross-rates',()=>{
   assert.equal(ui.convert({amount:null,currency:'EUR'},'USD',fx,now),null);
 });
 test('currency formatting honors currency precision',()=>assert.match(ui.format({amount:1750,currency:'JPY'}),/1,750/));
+test('one listing carries the complete supplier price range through currency conversion and research',()=>{
+  const ranged={...offer,price:{...offer.price,amount_max:'20.00'}};
+  const original=ui.convert(ranged.price,'original',fx,now);
+  const converted=ui.convert(ranged.price,'USD',fx,now);
+  assert.match(ui.format(original),/10\.00.*–.*20\.00/);
+  assert.match(ui.format(converted),/11\.50.*–.*23\.00/);
+  assert.equal(ui.comparable(offer,ranged,'EUR',fx,now),false);
+  const card=ui.offerCard(ranged,[],'USD',{...fx,date:new Date().toISOString()});
+  assert.ok(card.includes(ui.format(converted)) && card.includes('Original '+ui.format(original)));
+  const [hit]=ask.supplierRecords({suppliers:[]},{offers:[ranged]},{changes:[]});
+  assert.equal(hit.id,offer.offer_id);
+  assert.match(hit.summary,/10\.00–20\.00 EUR/);
+});
+test('missing and invalid ranges never display an invented exact price',()=>{
+  for (const price of [{amount:null,currency:null},{...offer.price,amount_max:'8'}]){
+    const card=ui.offerCard({...offer,price},[],'USD',fx);
+    assert.match(card,/Price not provided/);
+    assert.doesNotMatch(card,/original price shown/);
+  }
+});
 test('staleness is recomputed at view time, and stock remains qualified',()=>{
   assert.match(ui.stock(offer,now),/more than 10/);
   assert.equal(ui.stock(offer,now+10*86400000),'Stale observation');
