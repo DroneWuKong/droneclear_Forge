@@ -2088,3 +2088,26 @@ test('accelerator and compute weights follow the installed board and cooling ass
     return [a,...modules,r,...boards];
   }
 });
+
+test('WisBlock selections count each PCB once and keep different T-Beam revisions independent', () => {
+  const [wis,base,gnss,antenna,legacy]=staged(input('MESH-5002'));
+  const [beam,q389,old868,old915]=staged(input('MESH-5000'));
+  assert.deepEqual([wis,base,gnss,antenna,legacy].map(p=>values.weight(p)),[null,6+4,6+4+1,6+4+7,null]);
+  assert.deepEqual([beam,q389,old868,old915].map(p=>values.weight(p)),[null,30,null,null]);
+  assert.match(gnss.catalog_review.weight_g.note,/1 g.*7 g/);
+  for (const child of [base,gnss,antenna,legacy,q389,old868,old915]) {
+    assert.equal(values.price(child).amount,null);
+    assert.equal(child.live_price,undefined);
+    assert.equal(child.frequency_bands,undefined);
+    assert.equal(child.interfaces,undefined);
+    assert.ok(child.catalog_review.weight_g.references.includes(child.link));
+  }
+  for (const family of [wis,beam]) {
+    for (const drift of [{chipset:'other'}, {gps_module:'changed'}, {form_factor:'sealed'}]) {
+      const [unknown] = staged(input(family.pid,drift));
+      assert.equal(unknown.variant_ids,undefined);
+      assert.equal(values.weight(unknown),null);
+      assert.deepEqual(unknown.catalog_conflicts.weight_g,parts[family.pid].weight_g.prior);
+    }
+  }
+});
