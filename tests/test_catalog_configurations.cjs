@@ -599,14 +599,13 @@ test('Mamba 128K decisions require the reviewed firmware, footprint and exact cu
     const record=parts[pid].weight_g;
     assert.equal(board.catalog_identifiers.sku,parts[pid].identifiers.sku);
     assert.deepEqual(board.catalog_review.weight_g.prior,record.prior);
+    assert.equal(values.weight(board),15);
+    assert.match(values.weightNote(board),/accessory leads/);
+    assert.equal(board.schema_data.weight_g,15);
     if (pid==='ESC-1051') {
-      assert.deepEqual(board.catalog_conflicts.weight_g,record.prior);
-      assert.equal(values.weight(board),null);
-      assert.equal(values.totals(values.rows([{pid}],[board])).unknownWeights,1);
-    } else {
-      assert.equal(values.weight(board),15);
-      assert.match(values.weightNote(board),/accessory leads/);
-      assert.equal(board.schema_data.weight_g,15);
+      assert.match(values.weightNote(board),/12 g/);
+      assert.ok(board.catalog_references.includes('https://www.diyfpv.com/product/diatone-mamba-f55-128k-32bit-55a-3-6s-30x30-4in1-esc'));
+      assert.equal(staged(input(pid,{image_file:'replacement.jpg'}))[0].weight_g,null);
     }
     for (const variant of [{continuous_current_a:60},{esc_firmware:'AM32'},
         {mounting_pattern_mm:20},{mounting_hole_size:'M2'},{cell_count_max:8}]) {
@@ -614,6 +613,41 @@ test('Mamba 128K decisions require the reviewed firmware, footprint and exact cu
       assert.equal(other.weight_g,null);
       assert.deepEqual(other.catalog_conflicts.weight_g,record.prior);
       assert.equal(other.catalog_review?.weight_g,undefined);
+    }
+  }
+});
+
+test('Mamba Mini ESC and F740 assemblies require the listed board and mounting pattern', () => {
+  const [mini]=staged(input('ESC-1060',{compatibility:{mounting_pattern_mm:30.5}}));
+  assert.equal(mini.mounting_pattern_mm,20);
+  assert.equal(mini.compatibility.mounting_pattern_mm,20);
+  assert.equal(values.weight(mini),6.5);
+  const [other]=staged(input('ESC-1060',{compatibility:{mounting_pattern_mm:25.5}}));
+  assert.equal(other.mounting_pattern_mm,30.5);
+  assert.equal(other.weight_g,null);
+  for (const pid of ['FC-1176','FC-1177']) {
+    const [board]=staged(input(pid));
+    assert.equal(values.weight(board),11);
+    assert.equal(board.is_aio,true);
+    for (const delta of [{imu:'BMI270'},{is_aio:false},{esc_current_a:45},{gtin:'000000000000'}])
+      assert.equal(staged(input(pid,delta))[0].weight_g,null);
+  }
+});
+
+test('F722 APP stacks count two boards once and reject revision and current drift', () => {
+  for (const [pid,amps] of [['STK-1040',45],['STK-1041',55],['STK-1042',65],
+      ['STK-1055',65],['STK-1056',55],['STK-1057',45]]) {
+    const [stack]=staged(input(pid));
+    assert.equal(stack.is_aio,false);
+    assert.equal(stack.esc_current_a,amps);
+    assert.equal(stack.continuous_current_per_motor_a,amps);
+    assert.equal(stack.weight_g,25);
+    assert.equal(stack.schema_data.weight_g,25);
+    assert.match(values.weightNote(stack),new RegExp('F'+amps+'_128K'));
+    for (const change of [{imu:'BMI270'},{continuous_current_per_motor_a:35},{esc_firmware:'AM32'}]) {
+      const [changed]=staged(input(pid,change));
+      assert.equal(changed.weight_g,null);
+      assert.deepEqual(changed.catalog_conflicts.weight_g,parts[pid].weight_g.prior);
     }
   }
 });
