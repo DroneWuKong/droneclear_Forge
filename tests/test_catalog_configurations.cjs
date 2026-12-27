@@ -2147,3 +2147,26 @@ test('Pixhawk 6C aluminum M9N bundles count their three modules once for each 12
     }
   }
 });
+
+test('BETAFPV 915/868 MHz 46 mm pair counts one antenna and rejects other barcodes and leads', () => {
+  const id = 'ANT-1152';
+  const [antenna] = staged(input(id));
+  assert.equal(values.weight(antenna),0.94);
+  assert.equal(antenna.schema_data.weight_g,0.94);
+  assert.equal(values.price(antenna).amount,19);
+  assert.equal(antenna.catalog_conflicts,undefined);
+  assert.deepEqual(antenna.catalog_review.weight_g.prior,[6,1]);
+  assert.equal(antenna.catalog_identifiers.sku,'16838');
+  assert.equal(antenna.catalog_identifiers.gtin,'0728314135729');
+  assert.equal(antenna.catalog_identifiers.part_number,'01170001_2');
+  assert.match(antenna.catalog_review.weight_g.note,/Per antenna.*46 mm.*0[.]95 g/);
+  assert.match(antenna.catalog_review.weight_g.source,/betafpv[.]com/);
+  for (const change of [{gtin:'0728314135743'}, {gtin:'0728314135712'}, {sku:'other'},
+    {mpn:'01170001_4'}, {frequency_ghz:2.4}, {name:antenna.name.replace('46mm','80mm')},
+    {image_file:'other'}, {description:'different revision'}]) {
+    const [other] = staged(input(id,change));
+    assert.equal(values.weight(other),null);
+    assert.deepEqual(other.catalog_conflicts.weight_g,[6,1]);
+    assert.equal(other.catalog_identifiers,undefined);
+  }
+});
