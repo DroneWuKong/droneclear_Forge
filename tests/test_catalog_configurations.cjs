@@ -1146,3 +1146,28 @@ test('one panel and enclosed INS require the reviewed model and physical scope',
     input(enclosed.pid,{pid:'other',manufacturer:'Other'}));
   for (const part of changed) assert.equal(values.weight(part),null);
 });
+
+test('standalone controller masses require the reviewed sensor, mounting and board identity', () => {
+  for (const [id, grams] of [
+    ['FC-1059',5],
+    ['FC-1183',19.6]
+  ]) {
+    const [controller] = staged(input(id));
+    assert.equal(controller.weight_g, grams);
+    assert.equal(controller.schema_data.weight_g, grams);
+    assert.equal(controller.imu, id === 'FC-1183' ? 'BMI270' : 'ICM42688P');
+    assert.equal(controller.catalog_review.weight_g.source, parts[id].weight_g.source);
+    assert.deepEqual(controller.catalog_review.weight_g.prior, parts[id].weight_g.prior);
+    for (const change of [{imu:'different'}, {mounting_pattern_mm:25.5}, {is_aio:true}, {sku:'OTHER'}]) {
+      const [other] = staged(input(id, change));
+      assert.equal(other.weight_g, null);
+      assert.deepEqual(other.catalog_conflicts.weight_g, parts[id].weight_g.prior);
+      assert.equal(other.catalog_review?.weight_g, undefined);
+    }
+  }
+  for (const id of ['FC-1100', 'FC-1294']) {
+    const [uncertain] = staged(input(id));
+    assert.equal(uncertain.weight_g, null);
+    assert.deepEqual(uncertain.catalog_conflicts.weight_g, parts[id].weight_g.prior);
+  }
+});
