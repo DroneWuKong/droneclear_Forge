@@ -63,6 +63,7 @@ const reconciliation = require('./catalog_reconciliation.json');
 const stalePhrases = new Map([
   ['PROP-0008', ' and 3.4 kg'],
   ['CC-1021', ' (42g complete with board, antenna, and power)'],
+  ['COMP-0010', ' Approximately 8g and $70. Integrated in Raspberry Pi AI HAT+.'],
   ['COMP-0011', ' at approximately 8g'],
   ['COMP-0007', ' Approximately 25g module weight.'],
   ['SENS-0001', ' 447g,'],

@@ -118,7 +118,7 @@ test('all remaining disputes have a guarded decision and consistent totals',()=>
     const [price_usd,approx_price]=r.price_usd?.prior || [];
     const category = r.scope?.category ?? (r.scope?.kind === 'included' ? 'receivers' : 'test');
     const item={pid,name:r.name,link:r.listing,category,
-      ...(r.scope?.tag && {manufacturer:r.scope.manufacturer,form_factor:r.scope.form_factor,tags:[r.scope.tag]}),...r.hardware?.expected,...r.identifiers?.expected,weight_g,schema_data:{weight_g:nested},price_usd,approx_price};
+      ...(r.scope?.tag && {manufacturer:r.scope.manufacturer,form_factor:r.scope.form_factor,tags:[r.scope.tag]}),...r.hardware?.expected,...r.identifiers?.expected,weight_g,schema_data:{...r.identifiers?.expected?.schema_data,weight_g:nested},price_usd,approx_price};
     const part=structuredClone(item);
     apply(part);
     for (const field of Object.keys(counts)) {

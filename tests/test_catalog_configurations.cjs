@@ -11,7 +11,7 @@ function input(pid, extra={}) {
   const scope=r.scope;
   return {pid, ...(scope?.tag && {manufacturer:scope.manufacturer,tags:[scope.tag],
     category:scope.category,form_factor:scope.form_factor}),
-    ...(scope?.kind==='included' && {category:scope.category ?? 'receivers'}), name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{weight_g:nested},
+    ...(scope?.kind==='included' && {category:scope.category ?? 'receivers'}), name:r.name, link:r.listing, ...r.hardware?.expected,...r.identifiers?.expected, weight_g, schema_data:{...r.identifiers?.expected?.schema_data,weight_g:nested},
     price_usd, approx_price, ndaa_compliant:true, ...extra};
 }
 function staged(...items) {
@@ -1027,4 +1027,60 @@ test('Eclipse 005SL and XING Camo use the matched system and original lead scope
     assert.equal(values.weight(row),null);
     assert.deepEqual(row.catalog_conflicts.weight_g,parts[row.pid].weight_g.prior);
   }
+});
+
+test('OS2 specifications distinguish REV7 from the 240 m revision choices', () => {
+  const sensor = 'SENS-0003';
+  const legacy = 'LDR-MFR-Ouster-OS2--Long-Range-LiDAR';
+  const [unit, family, ...revisions] = staged(input(sensor), input(legacy));
+  assert.equal(unit.hardware_revision, 'REV7');
+  assert.equal(values.weight(unit), 1100);
+  assert.deepEqual(unit.catalog_review.weight_g.prior, [447,19]);
+  assert.equal(values.weight(family), null);
+  assert.deepEqual(family.catalog_conflicts.weight_g, [880,447]);
+  assert.deepEqual(revisions.map(v => [v.catalog_variant.label, values.weight(v)]),
+    [['Rev C',930], ['Rev D',1100], ['Rev 05',1100], ['Rev 06',1100]]);
+  for (const row of revisions) {
+    assert.equal(values.price(row).amount, null);
+    assert.match(row.catalog_review.weight_g.source, /-os2[.]pdf$/);
+  }
+  const older = input(sensor);
+  older.specs = {...older.specs, range_m:240, points_per_sec:2621440};
+  const newer = input(legacy);
+  newer.schema_data.range_m = 400;
+  const changed = staged(older, newer);
+  assert.equal(changed.length, 2);
+  for (const item of changed) {
+    assert.equal(values.weight(item), null);
+    assert.equal(item.hardware_revision, undefined);
+    assert.equal(item.variant_ids, undefined);
+  }
+});
+
+test('Hailo-8 modules require the installed length and key before using a mass', () => {
+  const specific = 'AIACCEL-0001';
+  const general = 'COMP-0010';
+  const [keyM, module, ...options] = staged(input(specific), input(general, {
+    description:'M.2 module. Approximately 8g and $70. Integrated in Raspberry Pi AI HAT+. Revised text.'
+  }));
+  assert.equal(module.description, 'M.2 module. Revised text.');
+  assert.equal(values.weight(keyM), null);
+  assert.equal(values.weight(module), null);
+  assert.equal(keyM.variant_ids.length, 3);
+  assert.equal(module.variant_ids.length, 7);
+  for (const board of options) {
+    const full = board.pid.endsWith('-M2280');
+    assert.equal(values.weight(board), full ? 5.9 : null);
+    assert.equal(values.price(board).amount, null);
+    assert.equal(board.catalog_review.weight_g.status, full ? 'supported' : 'no_value');
+    if (full) {
+      assert.match(board.name, /HM218B1C2FAE/);
+      assert.match(board.catalog_review.weight_g.note, /Excludes heat sink/);
+    }
+  }
+  const stale = staged(input(specific,{form_factor:'M.2 Key A+E'}),
+    input(general,{ai_compute_tops:13, description:'Updated module.'}));
+  assert.equal(stale.length, 2);
+  assert.equal(stale[1].description,'Updated module.');
+  for (const item of stale) assert.equal(values.weight(item),null);
 });
