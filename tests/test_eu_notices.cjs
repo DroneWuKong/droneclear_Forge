@@ -92,6 +92,55 @@ test('Intel EU deep link, country, translated and local search, second listing a
   assert.match(list.innerHTML,/Drohnen/);
 });
 
+test('Open filters, lot search and grouped deadlines agree on both sites',()=>{
+  const lot = {id:'LOT-001',title:'Survey <UAV>',deadline:ted.deadline,stage:'tender',status:'open'};
+  const rows = [
+    {...ted, status:'open', lots:[
+      {...lot,id:'LOT-000',title:'Lapsed',deadline:'2020-01-01T00:00:00Z'},
+      {...lot,url:ted.url+'#lot-1'},
+      {...lot,id:'LOT-002',title:'LiDAR',url:'https://ted.europa.eu.fake.test/'},
+      {...lot,id:'LOT-003',title:'Mapping',stage:'participation',deadline:'2099-01-02T09:00:00Z'},
+      {...lot,id:'LOT-004',title:'Undated',deadline:'2099-01-02'},
+      {...lot,id:'LOT-005',title:'Revoked',status:'expired'}
+    ]},
+    {...ted,title:'Expired lots',lots:[{...lot,status:'expired'}]},
+    {...ted,title:'Cancelled',status:'cancelled',lots:[lot]},
+    {...ted,title:'Award',type:'Award',lots:[lot]}
+  ];
+  for (const page of [intel,patterns]) {
+    const feed=page===intel;
+    const {context,elements}=contextFor(page,feed ?
+      ['sol-eu-country','sol-search','sol-list','sol-stats'] :
+      ['eu-search','eu-country','eu-source','eu-open-only','eu-list','eu-count','eu-filters','eu-modes']);
+    context.SOL_DATA={solicitations:rows};
+    if (feed) {
+      vm.runInContext(section(page,'let solSrcFilter=','fetch(') + section(page,'const SOL_SOURCE_LABELS=', '// Select the requested source'),context);
+      vm.runInContext("solSrcFilter='eu';solTypeFilter='open'",context);
+    } else {
+      vm.runInContext(section(page,'const EU_NOTICE_HOSTS','function renderProcurement('),context);
+      elements['eu-open-only'].checked=true;
+    }
+    const render=()=>feed?context.renderSolicitations():context.renderEuNotices(context.SOL_DATA);
+    const search=elements[feed?'sol-search':'eu-search'];
+    const list=elements[feed?'sol-list':'eu-list'];
+    render();
+    assert.equal(list.innerHTML.split(ted.deadline).length,2);
+    assert.match(list.innerHTML,/LOT-001 · Survey &lt;UAV&gt;/);
+    assert.match(list.innerHTML,/LOT-002 · LiDAR/);
+    assert.match(list.innerHTML,/Participation request due 2099-01-02T09:00:00Z/);
+    assert.ok(list.innerHTML.includes(ted.url+'#lot-1'));
+    assert.doesNotMatch(list.innerHTML,/fake.test|Lapsed|Revoked|Undated|Cancelled|Expired lots|>Award</);
+    for (const query of ['lot-003','LiDAR']) {
+      search.value=query;
+      render();
+      assert.match(list.innerHTML,/LOT-003/);
+    }
+    search.value='lot-000';
+    render();
+    assert.match(feed?list.innerHTML:list.textContent,/No (?:EU notices|results) match/);
+  }
+});
+
 test('Patterns filters EU notices independently of awards and keeps a direct search path',()=>{
   const {context,elements}=contextFor(patterns,['eu-list','eu-count','eu-filters','eu-country','eu-source','eu-search','eu-modes']);
   vm.runInContext(section(patterns,'const EU_NOTICE_HOSTS', 'function renderProcurement('),context);

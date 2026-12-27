@@ -389,7 +389,7 @@ a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
   </div>
   <div class="panel" id="panel-solicitations">
     <div class="stats-bar" id="sol-stats">Loading solicitations…</div>
-    <input class="search-bar" id="sol-search" aria-label="Search solicitations" placeholder="Search by title, buyer, country or notice ID…" oninput="renderSolicitations()">
+    <input class="search-bar" id="sol-search" aria-label="Search solicitations" placeholder="Search by title, buyer, country, notice ID or lot…" oninput="renderSolicitations()">
     <div class="filter-row" style="margin-bottom:10px;flex-wrap:wrap;gap:6px" id="sol-source-filters"></div>
     <label id="sol-eu-filter" hidden style="font:11px var(--mono);color:var(--text-s)">Buyer country
       <select id="sol-eu-country" onchange="renderSolicitations()" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px;margin-bottom:10px"></select>
@@ -1122,17 +1122,41 @@ function euLink(s) {
   } catch {}
   return '';
 }
-function euOpen(s, now) {
+function euDue(s, now) {
   if (!['tender','participation'].includes(s.stage)) return false;
   if (s.status && s.status !== 'open') return false;
   if (/award/i.test(s.type || '') || s.award_date) return false;
   const due = s.deadline;
   return /(?:Z|[+-]\d\d:\d\d)$/i.test(due) && Date.parse(due) > now;
 }
+function euLots(s, now) {
+  if (!Array.isArray(s.lots) || (s.status && s.status !== 'open') ||
+      /award/i.test(s.type || '') || s.award_date) return [];
+  return s.lots.filter(lot=>lot && lot.status==='open' && euDue(lot,now));
+}
+function euOpen(s, now) {
+  return Array.isArray(s.lots) ? euLots(s,now).length>0 : euDue(s,now);
+}
 function euResponse(s, now) {
+  if (Array.isArray(s.lots) && euOpen(s,now)) return '';
   if (s.stage === 'review') return 'Check lot deadlines in the notice';
   if (!euOpen(s, now)) return '';
   return (s.stage === 'tender' ? 'Tender due ' : 'Participation request due ') + s.deadline;
+}
+function euLotDetails(s, now) {
+  const groups = new Map();
+  for (const lot of euLots(s, now)) {
+    const due = euResponse(lot,now);
+    if (!groups.has(due)) groups.set(due,[]);
+    const url = euLink({source:s.source, url:lot.url}) || euLink(s);
+    const label = esc([lot.id,lot.title].filter(Boolean).join(' · '));
+    const link = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${label} ↗</a>` : label;
+    groups.get(due).push(`<li>${link}</li>`);
+  }
+  return [...groups].map(([due,items])=>`<div style="margin-top:6px;font-size:12px;line-height:1.5;overflow-wrap:anywhere">
+    <strong style="color:var(--amber)">${esc(due)}</strong>
+    <ul style="margin:2px 0;padding-left:16px">${items.join('')}</ul>
+  </div>`).join('');
 }
 function euSourceLinks(s) {
   return euSources(s).slice(1).map(other=>{
@@ -1152,10 +1176,11 @@ function euCountryOptions(rows) {
 function euSources(s) {
   return [s, ...(Array.isArray(s.also_listed) ? s.also_listed.filter(Boolean) : [])];
 }
-function euMatches(s, query) {
+function euMatches(s, query, now) {
   if (!query) return true;
   const fields = [s.title, s.agency, s.country, euCountry(s.country), s.type, s.id, s.procedure_id, s.ted_id];
   for (const listing of euSources(s)) fields.push(listing.source, listing.source_label, listing.notice_id);
+  for (const lot of euLots(s,now)) fields.push(lot.id,lot.title);
   return fields.join(' ').toLowerCase().includes(query);
 }
 
@@ -1208,7 +1233,7 @@ function renderSolicitations(){
     if(solTypeFilter==='gray_zone' && !s.gray_zone_flag) return false;
     if(solTypeFilter==='blue_uas' && !s.blue_uas_flag) return false;
     if(solTypeFilter==='award' && !solIsAward(s)) return false;
-    if(q && euNotice(s)) return euMatches(s,q);
+    if(q && euNotice(s)) return euMatches(s,q,now);
     if(q){
       const hay=[s.title,s.agency,s.sub_agency,s.recipient,s.naics,s.set_aside,s.source_label,s.award_id,s.id].join(' ').toLowerCase();
       if(!hay.includes(q)) return false;
@@ -1313,6 +1338,7 @@ function renderSolicitations(){
         ${deadline}
         <span style="font:10px var(--mono);color:var(--text-xd);margin-left:auto">${esc(fmtSolDate(s.posted_date))}</span>
       </div>
+      ${eu ? euLotDetails(s,now) : ''}
     </div>`;
   }).join('')+(filtered.length>LIMIT?`<div style="text-align:center;padding:16px;color:var(--text-d);font-size:11px">${filtered.length-LIMIT} more — refine search to narrow</div>`:'');
 }
