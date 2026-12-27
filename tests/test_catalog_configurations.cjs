@@ -1318,6 +1318,36 @@ test('a changed product photo invalidates the reviewed accessory set', () => {
   }
 });
 
+test('Aeris Link 900 MHz profiles resolve only the matching module without its antenna', () => {
+  const jr='TX-MAFIA-EMAX-plain', nano='TX-MAFIA-EMAX-nano';
+  for (const [pid,other,grams,bay] of [[jr,nano,59,'JR'],[nano,jr,39,'Nano']]) {
+    const [unit]=staged(input(pid));
+    assert.equal(unit.catalog_hardware.kind,'product');
+    assert.match(unit.catalog_hardware.model,new RegExp(bay));
+    assert.equal(unit.catalog_hardware.target,parts[pid].hardware.target);
+    assert.match(unit.catalog_hardware.official,/ExpressLRS/);
+    assert.equal(values.weight(unit),grams);
+    assert.equal(unit.schema_data.weight_g,grams);
+    assert.deepEqual(unit.catalog_review.weight_g.prior,[800,350]);
+    assert.match(values.weightNote(unit),/without the removable antenna/);
+    assert.ok(unit.catalog_references.includes(unit.catalog_hardware.reference));
+    assert.ok(unit.catalog_references.includes(unit.catalog_hardware.registry.split('#')[0]));
+    const sibling=parts[other].hardware.expected;
+    for (const edit of [{layout_file:sibling.layout_file},{lua_name:sibling.lua_name},
+        {firmware:'Unified_ESP32_2400_TX'},{freq_band_raw:'2400'},{category:'receivers'},
+        {frequency:'Dual Band (900/2400)'},{listing:'different',link:'https://example.org/new-tx'}]) {
+      const [changed]=staged(input(pid,edit));
+      assert.equal(values.weight(changed),null);
+      assert.equal(changed.catalog_hardware,undefined);
+      assert.deepEqual(changed.catalog_conflicts.weight_g,[800,350]);
+    }
+  }
+  const [rx]=staged(input('RX-MAFIA-EMAX-plain'));
+  assert.equal(values.weight(rx),null);
+  assert.equal(rx.catalog_hardware.kind,'target');
+  assert.deepEqual(rx.catalog_conflicts.weight_g,parts[rx.pid].weight_g.prior);
+});
+
 test('the PA01 target identifies the complete handset without its two cells', () => {
   const id = 'TX-MAFIA-FLYSKY-pa01';
   const [unit] = staged(input(id));
