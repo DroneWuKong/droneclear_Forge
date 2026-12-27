@@ -989,3 +989,19 @@ test('verified frame weights follow assembly hardware and exact stack spacing', 
     assert.deepEqual(parent.catalog_conflicts.weight_g,parts[id].weight_g.prior);
   }
 });
+
+test('HQProp 5030 glass mix and Gemfan 5045 carbon nylon retain exact listings and unit scope', () => {
+  const ids = ['PRP-1355','PRP-1361','PRP-1362','PRP-1436'];
+  const [four,orange,green,black] = staged(...ids.map(id=>input(id)));
+  assert.equal(values.weight(four),3.5);
+  assert.deepEqual([orange,green,black].map(values.weight),[2.6,2.6,2.6]);
+  assert.equal(values.totals(values.rows([{pid:four.pid,qty:4}],[four])).weight,14);
+  assert.equal(values.totals(values.rows([{pid:green.pid,qty:2}],[green])).weight,5.2);
+  assert.equal(black.catalog_identifiers.gtin,undefined);
+  const wrong = staged(input(ids[0],{blade_count:3}),input(ids[1],{sku:'1865'}),
+    input(ids[2],{pitch_in:4}),input(ids[3],{description:'Carbon mix'}));
+  for (const item of wrong) {
+    assert.equal(values.weight(item),null);
+    assert.deepEqual(item.catalog_conflicts.weight_g,parts[item.pid].weight_g.prior);
+  }
+});
