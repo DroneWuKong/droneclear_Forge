@@ -1751,3 +1751,19 @@ test('Namimno Flash diversity net mass is specific to the ESP8285 PA receiver', 
     assert.deepEqual(receiver.catalog_conflicts.weight_g, parts[receiver.pid].weight_g.prior);
   }
 });
+
+test('Foxeer PA RGB and Lite receivers keep separate board weights on the same firmware', () => {
+  const full = 'RX-MAFIA-FOXEER-pa-rgb';
+  const lite = 'RX-MAFIA-FOXEER-lite';
+  const [pa, compact] = staged(input(full), input(lite, {firmware:parts[full].hardware.expected.firmware}));
+  assert.equal(pa.firmware, compact.firmware);
+  assert.equal(pa.catalog_hardware.target, 'foxeer.rx_2400.pa-rgb');
+  assert.match(pa.catalog_hardware.model, /MR1686/);
+  assert.equal(values.weight(pa), 0.7);
+  assert.equal(pa.schema_data.weight_g, 0.7);
+  assert.equal(values.weight(compact), 0.5);
+  assert.notEqual(pa.catalog_review.weight_g.source, compact.catalog_review.weight_g.source);
+  const [other] = staged(input(full, {layout_file:'Generic 2400.json'}));
+  assert.equal(values.weight(other), null);
+  assert.deepEqual(other.catalog_conflicts.weight_g, parts[full].weight_g.prior);
+});
