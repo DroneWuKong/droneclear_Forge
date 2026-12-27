@@ -375,6 +375,7 @@ test('Wingman rechecks live editions, isolates private summaries and reports mis
     if (url==='/api/wingman/report') {
       reads++;
       assert.equal(options.headers['X-Proxy-Secret'],'test-only');
+      assert.deepEqual(JSON.parse(options.body),{refresh:true});
       return Response.json({summary:'Example report',edition:'2026-03-01',generated:'2026-03-01T12:00:00Z'});
     }
     if (url.endsWith('pie_brief')) return Response.json({data:{date:edition,headline:'Current brief'}});

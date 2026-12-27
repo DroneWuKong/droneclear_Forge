@@ -5,6 +5,7 @@
  * Generates PIE intelligence compliance reports via OpenAI, with Claude and Groq fallbacks.
  */
 
+import { coordinator } from './report-refresh.mjs';
 import { codexResponse } from './codex-proxy.js';
 import groqProxy from './groq-proxy.js';
 import claudeProxy from './claude-proxy.js';
@@ -87,7 +88,7 @@ async function generate(req, env, prompt, citations) {
       continue;
     }
     const response = name === 'OpenAI' ? await codexReport(env, prompt) : await proxy.fetch(new Request(req.url, {
-      method:'POST', headers:{'Content-Type':'application/json','X-Proxy-Secret':req.headers.get('x-proxy-secret')}, body,
+      method:'POST', headers:{'Content-Type':'application/json','X-Proxy-Secret':env.WINGMAN_PROXY_SECRET}, body,
     }), env);
     // Local authorization, policy, input and shared-budget failures are final.
     if (!response.headers.has('X-Model-Upstream')) return response;
@@ -137,23 +138,93 @@ async function revision(flags, brief) {
     b => b.toString(16).padStart(2, '0')).join('');
 }
 
+async function snapshot(kv) {
+  const [raw, briefRaw] = await Promise.all([kv.get('flags'), kv.get('pie_brief')]);
+  const flagsRaw = raw ?? await kv.get('pie_flags');
+  return {flagsRaw, briefRaw, revision:flagsRaw && briefRaw ? await revision(flagsRaw, briefRaw) : null};
+}
+
+function matchingInputs(flags, brief) {
+  if (!Array.isArray(flags) || !brief?.date || !/^\d{4}-\d{2}-\d{2}$/.test(brief.date)
+    || !Number.isFinite(Date.parse(brief.date))) return false;
+  const expected = brief.signal_summary?.total_flags;
+  if (expected != null && Number(expected) !== flags.length) return false;
+  // Publishers write separate KV keys. Avoid generating against half a release.
+  if (brief.flag_ids) {
+    const ids = new Set(brief.flag_ids);
+    if (ids.size !== flags.length || flags.some(f=>!ids.has(f.id))) return false;
+  }
+  return !brief.flag_severities || flags.every(f=>brief.flag_severities[f.id] === f.severity);
+}
+
+async function currentReport(req, env, trigger) {
+  const scheduled = trigger === 'scheduled';
+  const kv = env.PIE_OUTPUTS;
+  const [inputs, raw] = await Promise.all([snapshot(kv), kv.get(reportKey)]);
+  let saved;
+  try { saved = JSON.parse(raw); } catch { /* A damaged cache can be rebuilt. */ }
+  const age = Date.now() - Date.parse(saved?.generated);
+  const current = saved?.summary && inputs.revision && saved.revision === inputs.revision
+    && age >= 0 && age < 48*3600000;
+  // Renew before expiry without delaying a reader with a still-valid report.
+  if (current && (!scheduled || age < 42*3600000)) {
+    if (scheduled) return json({state:'current'});
+    const {revision: unused, ...report} = saved;
+    return json(report);
+  }
+  if (!trigger) return saved?.summary ? json({error:'Evidence changed since the last report'},409)
+    : json({error:'No standard report available'},404);
+  if (!inputs.revision || !matchingInputs(JSON.parse(inputs.flagsRaw),JSON.parse(inputs.briefRaw))) {
+    return json({error:'Awaiting matching brief and flags'},503);
+  }
+  const lock = coordinator(env);
+  const {lease, state} = await lock.beginReport(inputs.revision);
+  if (!lease) return state === 'pending' ? json({state},202) : json({error:'Refresh retry deferred'},503);
+  let success = false;
+  try {
+    const result = await buildReport(req, env, {report_type:'full'}, inputs, trigger);
+    if (!result.ok) return json({error:'Report generation unavailable'},result.status);
+    const report = await result.json();
+    if (!report.meta.wingman_saved) return json({error:'Report changed or could not be saved'},503);
+    success = true;
+    return scheduled ? json({state:'generated'}) : json(summaryOf(report,trigger));
+  } finally {
+    await lock.finishReport(lease,success);
+  }
+}
+
+function summaryOf(report, trigger) {
+  const {generated, report_id, model, provider} = report.meta;
+  return {edition:report.edition, generated, report_id, model, provider, trigger, summary:report.executive_summary};
+}
+
+export async function scheduledWingmanReport(req,env) {
+  const ticket = req.headers.get('X-Report-Ticket');
+  if (req.method !== 'POST' || !/^[a-f0-9-]{36}$/.test(ticket || '')) return json({error:'Unauthorized'},401);
+  try {
+    if (!await coordinator(env).redeemReportTicket(ticket)) return json({error:'Unauthorized'},401);
+    if (!env.WINGMAN_PROXY_SECRET) return json({error:'Model access is not configured'},503);
+    return await currentReport(req,env,'scheduled');
+  } catch { return json({error:'Refresh unavailable'},503); }
+}
+
 export async function readWingmanReport(req, env) {
   const denied = await authorize(req, env);
   if (denied) return denied;
-  try {
-    const kv = env.PIE_OUTPUTS;
-    const saved = JSON.parse(await kv.get(reportKey) || 'null');
-    if (!saved?.summary || !saved.revision) return json({error:'No standard report available'}, 404);
-    const [raw, brief] = await Promise.all([kv.get('flags'), kv.get('pie_brief')]);
-    const flags = raw ?? await kv.get('pie_flags');
-    if (!flags || !brief || saved.revision !== await revision(flags, brief)) {
-      return json({error:'Evidence changed since the last report'}, 409);
+  let refresh = false;
+  if (req.body) {
+    let body;
+    try { ({body} = await readBoundedJson(req)); }
+    catch { return json({error:'Invalid report request'},400); }
+    if (body.check_status === true) {
+      try { return json({scheduled:await coordinator(env).lastReportCheck()}); }
+      catch { return json({error:'Scheduler status unavailable'},503); }
     }
-    const {revision: unused, ...report} = saved;
-    return json(report);
-  } catch {
-    return json({error:'Report unavailable'}, 503);
+    refresh = body.refresh === true;
   }
+  try {
+    return await currentReport(req,env,refresh ? 'wingman' : null);
+  } catch { return json({error:'Report unavailable'},503); }
 }
 
 export default {
@@ -170,11 +241,14 @@ export default {
       }
     } catch (error) { return json({ error: error.message }, 400); }
 
+    return buildReport(req, env, body);
+  }
+};
+
+async function buildReport(req, env, body, inputs, trigger = 'manual') {
     try {
       const { report_type, subject } = body;
-
-      const [raw, briefRaw] = await Promise.all([env.PIE_OUTPUTS.get('flags'), env.PIE_OUTPUTS.get('pie_brief')]);
-      const flagsRaw = raw ?? await env.PIE_OUTPUTS.get('pie_flags');
+      const {flagsRaw, briefRaw, revision:sourceRevision} = inputs ?? await snapshot(env.PIE_OUTPUTS);
       const flags = JSON.parse(flagsRaw || 'null');
       if (!Array.isArray(flags)) return json({error: 'Flag feed unavailable'}, 503);
       const {evidence, counts, current, entityScores, critical, developments, standingWatch, newEvidence, edition}
@@ -194,9 +268,11 @@ export default {
         };
         if (!subject?.trim() && (!report_type || report_type === 'full') && edition && briefRaw && env.PIE_OUTPUTS.put) {
           try {
+            if ((await snapshot(env.PIE_OUTPUTS)).revision !== sourceRevision) {
+              return json({error:'Report inputs changed during generation'},409);
+            }
             await env.PIE_OUTPUTS.put(reportKey, JSON.stringify({
-              revision: await revision(flagsRaw, briefRaw), edition, generated,
-              report_id: result.meta.report_id, summary: result.executive_summary,
+              revision:sourceRevision, ...summaryOf(result, trigger),
             }), {expirationTtl: 172800});
             result.meta.wingman_saved = true;
           } catch {
@@ -225,5 +301,4 @@ Return only JSON with executive_summary (concise text), risk_level and recommend
         status: 500, headers: { ...CORS, 'Content-Type': 'application/json' },
       });
     }
-  }
-};
+}
