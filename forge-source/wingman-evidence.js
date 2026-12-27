@@ -199,7 +199,8 @@ ${instruction}${context}`;
     const allowed = new Set(sources.map(s=>s.ref));
     // Some models use full-width brackets, source labels or nonbreaking hyphens.
     // Normalize only source markers we can resolve and identifiers copied from evidence.
-    const markers = /[\[【［(]\s*(?:sources?\s*:?\s*)?(S\d+(?:[,;\s]+S\d+)*)\s*[\]】］)]/gi;
+    // Groq can pad references with zero-width spaces, even inside mixed brackets.
+    const markers = /[\[【［(][\s\u200B]*(?:sources?\s*:?[\s\u200B]*)?(S\d+(?:[,;\s\u200B]+S\d+)*)[\s\u200B]*[\]】］)]/gi;
     text = text.replace(markers, (original, group) => {
       const ids = group.toUpperCase().match(/S\d+/g);
       const valid = ids.filter(id=>allowed.has(id));
