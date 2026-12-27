@@ -1625,3 +1625,35 @@ test('Stardust SB5 net frame weights retain edition-specific hardware and proven
     }
   }
 });
+
+test('original SkyStars KO boards share a mass while keeping their continuous ratings separate', () => {
+  const pid = 'ESC-1068';
+  const stage = extra => staged(input(pid, {manufacturer:'SkyStars', ...extra}));
+  const items = stage({continuous_current_a:45});
+  const [family,ko45,ko60] = items;
+  assert.deepEqual(family.variant_ids,['ESC-1068-A45','ESC-1068-A60']);
+  assert.equal(family.continuous_current_a,undefined);
+  assert.deepEqual([ko45.continuous_current_a,ko60.continuous_current_a],[45,60]);
+  assert.deepEqual([ko45.continuous_current_per_motor_a,ko60.continuous_current_per_motor_a],[45,60]);
+  assert.deepEqual(family.catalog_review.weight_g.prior,[18,4]);
+  assert.equal(family.catalog_identifiers.sku,'16042');
+  for (const part of items) {
+    assert.equal(values.weight(part),12);
+    assert.equal(part.schema_data.weight_g,12);
+    assert.match(values.weightNote(part),/Excludes loose cables/);
+    assert.match(values.weightNote(part),/128K revision/);
+    assert.equal(part.catalog_conflicts,undefined);
+  }
+  assert.match(ko45.catalog_review.weight_g.source,/ko45-45a-4in1/);
+  assert.match(ko60.catalog_review.weight_g.source,/ko60-60a-blheli_32-4-in-1/);
+  const totals = values.totals(values.rows([{pid:ko45.pid,qty:1},{pid:ko60.pid,qty:1}],items));
+  assert.equal(totals.weight,24);
+  assert.equal(totals.unknownWeights,0);
+  for (const delta of [{sku:'90001'}, {manufacturer:'Other'}, {name:parts[pid].name+' 128K'},
+    {schema_data:{weight_g:14.1}}, {link:parts[pid].listing+'?revision=128K'}]) {
+    const result=stage(delta);
+    assert.equal(result.length,1);
+    assert.equal(result[0].variant_ids,undefined);
+    assert.equal(values.weight(result[0]),null);
+  }
+});
