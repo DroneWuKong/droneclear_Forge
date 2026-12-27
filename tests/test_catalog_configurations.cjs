@@ -652,6 +652,30 @@ test('F722 APP stacks count two boards once and reject revision and current drif
   }
 });
 
+test('F722 Mini stacks count the selected two boards and keep gyro revisions distinct', () => {
+  for (const [pid,gyro,amps,grams] of [
+    ['STK-1038','ICM42688P',66,18.5],
+    ['STK-1039','MPU6000',66,18.5],
+    ['STK-1052','ICM42688P',40,12.5]
+  ]) {
+    const [stack]=staged(input(pid));
+    assert.equal(stack.imu,gyro);
+    assert.equal(stack.esc_current_a,amps);
+    assert.equal(stack.is_aio,false);
+    assert.equal(values.weight(stack),grams);
+    assert.equal(stack.schema_data.weight_g,grams);
+    assert.match(values.weightNote(stack),new RegExp(gyro));
+    assert.deepEqual(stack.catalog_review.weight_g.prior,parts[pid].weight_g.prior);
+    for (const change of [{imu:'BMI270'},{mounting_pattern_mm:30.5},
+        {esc_current_a:44},{esc_firmware:'AM32'},{image_file:'other.jpg'}]) {
+      const [unmatched]=staged(input(pid,change));
+      assert.equal(unmatched.weight_g,null);
+      assert.equal(unmatched.is_aio,true);
+      assert.deepEqual(unmatched.catalog_conflicts.weight_g,parts[pid].weight_g.prior);
+    }
+  }
+});
+
 test('original Nano module weights exclude antennas and both AIO profiles require a host', () => {
   for (const name of ['nano900','nano2g4']) {
     const id='TX-MAFIA-BETAFPV-'+name;
