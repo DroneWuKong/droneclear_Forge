@@ -2674,23 +2674,36 @@ async function send() {
         if (res.ok && data.text) {
           text = data.text;
           answerModel = 'Codex · ' + data.model;
-        } else if (res.status !== 502 || data.code !== 'provider_unavailable') {
+        } else if (!(res.status === 502 && data.code === 'provider_unavailable') &&
+                   !(res.status === 429 && data.code === 'groq_capacity_available')) {
           throw new Error(data.error || 'Codex could not complete this request.');
         }
       }
       if (!answerModel) {
         // Automatic failover stays on shared access, even with a saved personal key.
         const personal = !automatic && groqKey;
-        const res = await fetch(personal ? 'https://api.groq.com/openai/v1/chat/completions' : '/api/wingman/groq', {
-          method:'POST',
-          headers:personal ? {'Content-Type':'application/json', Authorization:'Bearer ' + groqKey} : sharedHeaders,
-          body:JSON.stringify(groqBody),
-        });
-        const data = await res.json();
-        if (!res.ok || data.error) throw new Error(data.error?.message || data.error || 'Groq unavailable');
-        text = data.choices?.[0]?.message?.content || '';
-        if (!text.trim()) throw new Error('Groq returned an empty response.');
-        answerModel = (automatic ? 'Groq fallback' : 'Groq') + ' · ' + (data.model || groqBody.model);
+        for (let attempt=0; attempt<2; attempt++) {
+          const res = await fetch(personal ? 'https://api.groq.com/openai/v1/chat/completions' : '/api/wingman/groq', {
+            method:'POST',
+            headers:personal ? {'Content-Type':'application/json', Authorization:'Bearer ' + groqKey} : sharedHeaders,
+            body:JSON.stringify(groqBody),
+          });
+          const data = await res.json();
+          if (!res.ok || data.error) throw new Error(data.error?.message || data.error || 'Groq unavailable');
+          const choice = data.choices?.[0];
+          if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal) throw new Error('Groq declined this request.');
+          text = choice?.message?.content || '';
+          if (!text.trim()) throw new Error('Groq returned an empty response.');
+          answerModel = (automatic ? 'Groq fallback' : 'Groq') + ' · ' + (data.model || groqBody.model);
+          if (attempt || !saved || WingmanEvidence.formatAnswer(text,sources).citations.includes(source)) break;
+          // One metered retry for an uncited report answer. Keep the question and
+          // verified evidence intact, without feeding back the unsupported reply.
+          if (provider !== selected || proxySecret !== shared) throw new Error('Access settings changed. Please resend your question.');
+          const retry = [{role:'system',content:prompt+
+            '\nUse the supplied executive summary in ['+source.ref+']. Answer the question in your own words unless asked to quote. Cite ['+source.ref+']. If the text does not address the question, say which detail is missing.'}, ...chatMessages.slice(1)];
+          if (new TextEncoder().encode(JSON.stringify({...groqBody,messages:retry})).length>32768) break;
+          groqBody.messages=retry;
+        }
       }
 
     } else {

@@ -1,16 +1,16 @@
-import { authorize, json, readBoundedJson, reserve } from './proxy-policy.mjs';
+import { authorize, json, readBoundedJson, reserve, settleUsage } from './proxy-policy.mjs';
 
 const model = 'gpt-6.2-sol';
 
 // Only server code selects the model, output format, token cap and retention.
-export async function codexResponse(env, input, maxTokens, text) {
+export async function codexResponse(env, input, maxTokens, text, pool='chat') {
   const payload = JSON.stringify({
     model, store:false, reasoning:{effort:'low'}, max_output_tokens:maxTokens, input, text,
   });
   const size = new TextEncoder().encode(payload).byteLength;
   if (size > 32768) return json({error:'Model input exceeds 32 KiB'},400);
-  const limited = await reserve(env, size, maxTokens);
-  if (limited) return limited;
+  const reservation = await reserve(env, size, maxTokens, pool);
+  if (reservation instanceof Response) return reservation;
   const headers = {'X-Model-Upstream':'openai'};
   try {
     const response = await fetch('https://api.openai.com/v1/responses', {
@@ -20,13 +20,14 @@ export async function codexResponse(env, input, maxTokens, text) {
       body:payload,
     });
     if (response.status >= 300 && response.status < 400) return new Response(null, {status:502, headers});
+    await settleUsage(reservation,response,'codex');
     return new Response(response.body, {status:response.status, headers});
   } catch {
     return new Response(null, {status:502, headers});
   }
 }
 
-// Only this explicit upstream failure permits the client to try Groq.
+// Distinguish upstream failure from a refusal or a shared policy denial.
 const unavailable = () => json({error:'Codex unavailable', code:'provider_unavailable'}, 502);
 
 export default {

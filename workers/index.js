@@ -14,6 +14,7 @@ import groqProxy    from './groq-proxy.js';
 import geminiProxy  from './gemini-proxy.js';
 import pricesApi    from './prices-api.js';
 import analyticsIngest from './analytics-ingest.js';
+import { readModelBudget } from './proxy-policy.mjs';
 import { refreshPath } from './report-refresh.mjs';
 import complianceReport, {readWingmanReport, scheduledWingmanReport} from './compliance-report.js';
 import doctrineSubmit from './doctrine-submit.js';
@@ -47,6 +48,9 @@ export default {
 
     if (path === '/api/wingman')
       return wingmanApi.fetch(req, env, ctx);
+
+    if (path === '/api/wingman/budget')
+      return readModelBudget(req,env);
 
     if (path === refreshPath)
       return scheduledWingmanReport(req, env);

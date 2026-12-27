@@ -184,7 +184,7 @@ test('budget reservations persist across minutes and reset daily with bounded co
   for(let i=0;i<20;i++){const result=budgetDecision(state,100,1000);assert.equal(result.allowed,true);state=result.state;}
   assert.equal(budgetDecision(state,100,1000).allowed,false);
   const next=budgetDecision(state,100,61000);assert.equal(next.allowed,true);assert.equal(next.state.dayCount,21);
-  assert.equal(budgetDecision({...next.state,units:250000},100,61000).allowed,false);
+  assert.equal(budgetDecision({...next.state,units:500000},100,61000).allowed,false);
   assert.equal(budgetDecision(next.state,100,86400000).state.dayCount,1);
 });
 
@@ -436,4 +436,83 @@ test('current owner summary remains readable directly, at quota, and on an uncit
   assert.equal(calls.length,2);
   assert.ok(calls.every(items=>!items.some(m=>m.role==='assistant'&&m.content.includes('Corrected count'))));
   assert.equal((await ask('What leads the report?')).text,'Corrected count [S1]');
+});
+
+import {settleModelUsage,measuredTokens,readModelBudget} from '../workers/proxy-policy.mjs';
+
+test('usage accounting keeps legacy charges, honors reserves and never credits twice or across days',()=>{
+  const now=1000;
+  const legacy={minute:0,day:0,minuteCount:1,dayCount:43,units:249900};
+  const first=budgetDecision(legacy,5000,now);
+  assert.equal(first.state.units,254900);
+  first.state.holds.ticket={units:5000,pool:'chat'};
+  const settle=(state,units,time=now)=>settleModelUsage(state,{id:'ticket',units},time);
+  assert.equal(settle(first.state,0),null);
+  assert.equal(settle(first.state,200,86400001),null);
+  const settled=settle(first.state,1150);
+  assert.equal(settled.units,251050);
+  assert.equal(settled.dayCount,44);
+  assert.deepEqual(settled.usage.chat,{calls:1,units:1150});
+  assert.equal(settle(settled,50),null);
+  assert.equal(settle(first.state,5010).units,254910);
+  let state={day:0,units:400000,usage:{chat:{calls:100,units:400000}}};
+  const limited=budgetDecision(state,1000,now);
+  assert.equal(limited.allowed,false);
+  assert.equal(limited.groqAvailable,true);
+  state=budgetDecision(state,50000,now,undefined,'groq').state;
+  assert.equal(budgetDecision(state,1,now,undefined,'groq').allowed,false);
+  assert.equal(budgetDecision(state,1,now).groqAvailable,false);
+  state=budgetDecision(state,50000,now,undefined,'refresh').state;
+  assert.equal(state.units,500000);
+  for(const group of ['chat','groq','refresh']){
+    assert.equal(budgetDecision(state,1,now,undefined,group).allowed,false);
+    assert.equal(budgetDecision(state,100,86400001,undefined,group).state.units,100);
+  }
+  assert.equal(budgetDecision({...legacy,minuteCount:20},10,now).groqAvailable,undefined);
+  assert.equal(budgetDecision({...legacy,dayCount:200},10,now).groqAvailable,undefined);
+});
+
+test('metering requires provider counts and keeps bad or missing usage conservative',async()=>{
+  assert.equal(measuredTokens({usage:{input_tokens:80,output_tokens:50,total_tokens:130}},'codex'),130);
+  assert.equal(measuredTokens({usage:{prompt_tokens:300,completion_tokens:85,total_tokens:385}},'groq'),385);
+  assert.equal(measuredTokens({usage:{input_tokens:80,output_tokens:50,cache_read_input_tokens:30}},'claude'),160);
+  assert.equal(measuredTokens({usageMetadata:{totalTokenCount:420}},'gemini'),420);
+  for(const u of [{},{total_tokens:1},{total_tokens:1,prompt_tokens:2,completion_tokens:4},
+    {total_tokens:5,prompt_tokens:-1,completion_tokens:6}]){
+    assert.equal(measuredTokens({usage:u},'groq'),null);
+  }
+  const denied=await readModelBudget(new Request('https://local.invalid/',{method:'POST'}),
+    {WINGMAN_PROXY_SECRET:'test',MODEL_BUDGET:{}});
+  assert.equal(denied.status,401);
+});
+
+test('Groq draws from available capacity only, retries an uncited report once and honors a global stop',async()=>{
+  const summary='The latest scope changed. Only the listed obligations are verified.';
+  const patterns=WingmanEvidence.create(async url=>{
+    if (url==='/api/wingman/report') return Response.json({summary,report_id:'PIE-proof',edition:'2026-03-01',generated:'2026-03-01T12:00:00Z'});
+    if (url.endsWith('pie_brief')) return Response.json({data:{date:'2026-03-01',headline:'Current edition'}});
+    return Response.json({data:[]});
+  });
+  let code='groq_capacity_available',backupCalls=0;
+  const context=wingmanContext('codex',{patterns,groqKey:'never-use',fetch:async(url,opts)=>{
+    if (url==='/api/wingman/codex') return Response.json({code,error:'Shared model budget exhausted'},{status:429});
+    assert.equal(url,'/api/wingman/groq');
+    backupCalls++;
+    const {messages}=JSON.parse(opts.body);
+    assert.ok(messages[0].content.includes('"executive_summary":"'+summary+'"'));
+    assert.equal(messages.at(-1).content,'What changed in the latest report?');
+    return Response.json({model:'test',choices:[{message:{content:backupCalls===1?'The summary is unavailable.':'Only listed obligations are verified. [S1]'}}]});
+  }});
+  async function ask(){
+    context.document.getElementById().value='What changed in the latest report?';
+    await context.send();return context.messages.at(-1);
+  }
+  const result=await ask();
+  assert.equal(result.text,'Only listed obligations are verified. [S1]');
+  assert.equal(result.citations[0].id,'PIE-proof');
+  assert.equal(result.answerModel,'Groq fallback · test');
+  assert.equal(backupCalls,2);
+  code='shared_limit';
+  assert.equal((await ask()).directReport,true);
+  assert.equal(backupCalls,2);
 });

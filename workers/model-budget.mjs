@@ -1,6 +1,6 @@
 import { scheduleReport } from './report-refresh.mjs';
 import { DurableObject } from 'cloudflare:workers';
-import { budgetDecision } from './proxy-policy.mjs';
+import { budgetDecision, limits, modelState, settleModelUsage } from './proxy-policy.mjs';
 import { reserveSupplier, settleSupplier, supplierBudgetStatus } from './supplier-budget.mjs';
 export class ModelBudget extends DurableObject {
   constructor(ctx, env) {
@@ -47,13 +47,35 @@ export class ModelBudget extends DurableObject {
     const delay = success ? 90000 : Math.min(3600000, 120000 * 2 ** (failures-1));
     kv.put('refresh', {revision:prior.revision, failures, until:Date.now()+delay});
   }
-  async reserve({ units }) {
-    return this.ctx.storage.transactionSync(() => {
-      const rows = this.ctx.storage.sql.exec('SELECT value FROM budget WHERE id = 1').toArray();
-      const result = budgetDecision(rows.length ? JSON.parse(rows[0].value) : null, units, Date.now());
-      if (result.allowed) this.ctx.storage.sql.exec('INSERT INTO budget (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value', JSON.stringify(result.state));
-      return { allowed: result.allowed, retryAfter: result.retryAfter };
+  #modelRow() {
+    const row=this.ctx.storage.sql.exec('SELECT value FROM budget WHERE id=1').toArray()[0];
+    return row ? JSON.parse(row.value) : null;
+  }
+  #saveModel(state) {
+    this.ctx.storage.sql.exec('INSERT INTO budget (id,value) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',JSON.stringify(state));
+  }
+  async reserve({units,pool='chat'}) {
+    return this.ctx.storage.transactionSync(()=>{
+      const result=budgetDecision(this.#modelRow(),units,Date.now(),limits,pool);
+      if (!result.allowed) return {allowed:false,retryAfter:result.retryAfter,groqAvailable:result.groqAvailable};
+      const id=crypto.randomUUID();
+      result.state.holds[id]={units,pool};
+      this.#saveModel(result.state);
+      return {allowed:true,id};
     });
+  }
+  settleModel(input) {
+    return this.ctx.storage.transactionSync(()=>{
+      const state=settleModelUsage(this.#modelRow(),input,Date.now());
+      if (state) this.#saveModel(state);
+      return Boolean(state);
+    });
+  }
+  modelStatus() {
+    const state=modelState(this.#modelRow(),Date.now());
+    return {limits,reset:new Date((state.day+1)*86400000).toISOString(),
+      requests:state.dayCount,units:state.units,measured_tokens:state.measured,
+      settled:state.settled,groups:state.usage};
   }
   async reserveSupplier(input) {
     return this.ctx.storage.transactionSync(() => {
