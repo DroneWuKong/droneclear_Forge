@@ -671,7 +671,7 @@ a.brief-source-chip:hover{color:var(--text-s);border-color:var(--border-hi)}
       </div>
       <div id="eu-modes" style="font:11px var(--mono);color:var(--text-s);margin-bottom:8px"></div>
       <div class="filter-row" id="eu-filters" style="display:none">
-        <input type="search" class="search-bar" id="eu-search" aria-label="Search EU notices" placeholder="Search by title, buyer or notice ID…" oninput="renderEuNotices(PROCUREMENT_DATA)" style="flex:1;min-width:170px;margin:0">
+        <input type="search" class="search-bar" id="eu-search" aria-label="Search EU notices" placeholder="Search by title, buyer, notice ID or lot…" oninput="renderEuNotices(PROCUREMENT_DATA)" style="flex:1;min-width:170px;margin:0">
         <select id="eu-source" aria-label="EU source" onchange="renderEuNotices(PROCUREMENT_DATA)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px">
           <option value="">All sources</option>
           <option value="ted">TED</option>
@@ -679,6 +679,7 @@ a.brief-source-chip:hover{color:var(--text-s);border-color:var(--border-hi)}
           <option value="doev">DÖV</option>
         </select>
         <select id="eu-country" aria-label="Buyer country" onchange="renderEuNotices(PROCUREMENT_DATA)" style="background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px"></select>
+        <label style="cursor:pointer;font-size:12px"><input id="eu-open-only" type="checkbox" onchange="renderEuNotices(PROCUREMENT_DATA)"> Open deadlines only</label>
       </div>
       <div id="eu-list">Loading EU notices…</div>
     </section>
@@ -6267,17 +6268,41 @@ function euLink(s) {
   } catch {}
   return '';
 }
-function euOpen(s, now) {
+function euDue(s, now) {
   if (!['tender','participation'].includes(s.stage)) return false;
   if (s.status && s.status !== 'open') return false;
   if (/award/i.test(s.type || '') || s.award_date) return false;
   const due = s.deadline;
   return /(?:Z|[+-]\d\d:\d\d)$/i.test(due) && Date.parse(due) > now;
 }
+function euLots(s, now) {
+  if (!Array.isArray(s.lots) || (s.status && s.status !== 'open') ||
+      /award/i.test(s.type || '') || s.award_date) return [];
+  return s.lots.filter(lot=>lot && lot.status==='open' && euDue(lot,now));
+}
+function euOpen(s, now) {
+  return Array.isArray(s.lots) ? euLots(s,now).length>0 : euDue(s,now);
+}
 function euResponse(s, now) {
+  if (Array.isArray(s.lots) && euOpen(s,now)) return '';
   if (s.stage === 'review') return 'Check lot deadlines in the notice';
   if (!euOpen(s, now)) return '';
   return (s.stage === 'tender' ? 'Tender due ' : 'Participation request due ') + s.deadline;
+}
+function euLotDetails(s, now) {
+  const groups = new Map();
+  for (const lot of euLots(s, now)) {
+    const due = euResponse(lot,now);
+    if (!groups.has(due)) groups.set(due,[]);
+    const url = euLink({source:s.source, url:lot.url}) || euLink(s);
+    const label = esc([lot.id,lot.title].filter(Boolean).join(' · '));
+    const link = url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${label} ↗</a>` : label;
+    groups.get(due).push(`<li>${link}</li>`);
+  }
+  return [...groups].map(([due,items])=>`<div style="margin-top:6px;font-size:12px;line-height:1.5;overflow-wrap:anywhere">
+    <strong style="color:var(--amber)">${esc(due)}</strong>
+    <ul style="margin:2px 0;padding-left:16px">${items.join('')}</ul>
+  </div>`).join('');
 }
 function euSourceLinks(s) {
   return euSources(s).slice(1).map(other=>{
@@ -6297,10 +6322,11 @@ function euCountryOptions(rows) {
 function euSources(s) {
   return [s, ...(Array.isArray(s.also_listed) ? s.also_listed.filter(Boolean) : [])];
 }
-function euMatches(s, query) {
+function euMatches(s, query, now) {
   if (!query) return true;
   const fields = [s.title, s.agency, s.country, euCountry(s.country), s.type, s.id, s.procedure_id, s.ted_id];
   for (const listing of euSources(s)) fields.push(listing.source, listing.source_label, listing.notice_id);
+  for (const lot of euLots(s,now)) fields.push(lot.id,lot.title);
   return fields.join(' ').toLowerCase().includes(query);
 }
 
@@ -6320,10 +6346,12 @@ function renderEuNotices(data) {
   const country = document.getElementById('eu-country');
   if (!country.options.length) country.innerHTML = euCountryOptions(rows);
   const query = document.getElementById('eu-search').value.toLowerCase().trim();
+  const openOnly = document.getElementById('eu-open-only')?.checked;
   const now = Date.now();
   const matches = rows.filter(s=>
+    (!openOnly || euOpen(s,now)) &&
     (!country.value || country.value===s.country) &&
-    (!source || euSources(s).some(listing=>listing.source===source)) && euMatches(s,query))
+    (!source || euSources(s).some(listing=>listing.source===source)) && euMatches(s,query,now))
     .sort((a,b)=>String(b.posted_date || '').localeCompare(String(a.posted_date || '')));
   const open = matches.filter(s=>euOpen(s,now)).length;
   document.getElementById('eu-count').textContent = `(${matches.length} of ${rows.length} · ${open} open deadlines)`;
@@ -6340,6 +6368,7 @@ function renderEuNotices(data) {
     return `<div style="padding:8px 0;border-top:1px solid var(--border);overflow-wrap:anywhere">
       ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan)">${title} ↗</a>` : title}
       <div style="font:11px var(--mono);color:var(--text-s);margin-top:4px">${esc(details)} ${euSourceLinks(s)}</div>
+      ${euLotDetails(s,now)}
     </div>`;
   });
   panel.innerHTML = cards.slice(0,3).join('') + (cards.length > 3
