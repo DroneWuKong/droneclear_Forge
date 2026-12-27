@@ -108,12 +108,18 @@ async function run() {
           await page.locator('#seg-prop button').first().waitFor();
           await page.locator('#budget').fill('0');
           await page.locator('#go').click();
+          const selectedFrame=await page.locator('#results tbody tr:first-child .pname b').innerText();
+          assert.match(selectedFrame,/\bframe(?:s|set)?\b/i);
+          assert.doesNotMatch(selectedFrame,/\b(guards?|plates?|walls?|adapters?)\b/i);
           await page.locator('#budget-status').waitFor();
           assert.match(await page.locator('#budget-status').innerText(),/Over budget|Budget unverified/);
           assert.equal(await page.locator('#send').isEnabled(),false);
           assert.equal(await page.locator('#results .alert.ok:visible').count(),0);
           await page.locator('#budget').fill('');
           assert.equal(await page.locator('#send').isEnabled(),true);
+          await page.locator('#ndaa').check();
+          assert.equal(await page.locator('#results .pname:not(:has(.tag.ndaa))').count(),0);
+          await page.locator('#ndaa').uncheck();
           await capture('configurator');
         }
       }

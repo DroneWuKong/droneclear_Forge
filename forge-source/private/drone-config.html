@@ -87,11 +87,9 @@ tfoot td{font:700 12px var(--mono);border-top:1px solid var(--border)}
 <div class="wrap">
   <h1>Build Configurator</h1>
   <div class="sub">
-    Constraint-driven auto-builder. Set a prop class, battery, payload and a
-    flight-time target — it greedily picks a <b>compatibility-valid</b>
-    component build from the parts DB (same 12-check engine as the Builder),
-    then estimates thrust-to-weight and hover endurance. Thrust &amp; flight-time
-    figures are <b>first-order estimates</b>, not bench data.
+    Choose constraints to preview a parts list. Catalog entries can be incomplete.
+    Verify fit, pricing and compliance independently. Thrust and flight time are
+    <b>first-order estimates</b> that require bench testing.
   </div>
   <div class="provenance" id="provenance">loading parts-input provenance…</div>
 
@@ -199,6 +197,12 @@ let DB=null,P={};
 const PROPS=[5,7,10],CELLS=[4,6,8,12];
 let target={prop:5,cells:6,payload:0,time:15,optimize:'time',ndaa:false};
 
+// The frames category also contains separately sold guards, mounts and plates.
+function frameListing({name}){
+  return /\bframe(?:s|set)?\b/i.test(name)&&
+    !/\b(replacement|spares?|mounts?|plates?|walls?|panels?|guards?|adapters?|arms?|screws?|hardware|standoffs?|bumpers?|brackets?|canopy|strap|accessories|parts?|pads?|braces?|dampers?|conversion)\b/i.test(name);
+}
+
 fetch('/static/forge_database.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(db=>{
   if(!db){document.getElementById('results').innerHTML='<div class="empty">parts database unavailable.</div>';return;}
   DB=db;
@@ -209,7 +213,8 @@ fetch('/static/forge_database.json',{cache:'no-store'}).then(r=>r.ok?r.json():nu
   for(const cat in db.components)P[cat]=db.components[cat].map(c=>({...c,_cat:cat,
     _w:(typeof c.weight_g==='number'?c.weight_g:((c.schema_data||{}).weight_g||0)),
     _p:(typeof c.approx_price==='number'?c.approx_price:(c.price_usd||0)),
-    _ndaa:!!(c.ndaa_compliant||(c.compliance&&c.compliance.ndaa_compliant))}));
+    _ndaa:(c.ndaa_compliant??c.compliance?.ndaa_compliant)===true&&c.compliance?.ndaa_compliant!==false}));
+  P.frames=(P.frames||[]).filter(frameListing);
   initControls();
 });
 
@@ -224,7 +229,10 @@ function initControls(){
   py.oninput=()=>{target.payload=+py.value;document.getElementById('v-payload').textContent=(+py.value>=1000?(py.value/1000)+' kg':py.value+' g');};
   tm.oninput=()=>{target.time=+tm.value;document.getElementById('v-time').textContent=tm.value+' min';};
   document.getElementById('optimize').onchange=e=>target.optimize=e.target.value;
-  document.getElementById('ndaa').onchange=e=>target.ndaa=e.target.checked;
+  document.getElementById('ndaa').onchange=e=>{
+    target.ndaa=e.target.checked;
+    if(CURRENT)renderBuild(solve());
+  };
   document.getElementById('budget').oninput=()=>{if(CURRENT)checkBudget();};
   document.getElementById('go').onclick=()=>{const b=solve();renderBuild(b);};
   document.getElementById('methodology').innerHTML=
@@ -246,7 +254,6 @@ function setOn(el,v){el.querySelectorAll('button').forEach(b=>b.classList.toggle
 function pick(cat,filterFn,scoreFn){
   let list=(P[cat]||[]).filter(filterFn);
   if(target.ndaa)list=list.filter(p=>p._ndaa);
-  if(!list.length&&target.ndaa)list=(P[cat]||[]).filter(filterFn); // relax NDAA if it empties a slot
   if(!list.length)return null;
   list.sort((a,b)=>scoreFn(a)-scoreFn(b));
   return list[0];
@@ -350,16 +357,12 @@ function finalize(idx,motorCount,warn){
   ['frames','motors','propellers','batteries'].forEach(c=>{if(!idx[c])miss.push(SLOT_LBL[c]);});
   if(!idx.stacks&&!(idx.flight_controllers&&idx.escs))miss.push('power (stack or FC+ESC)');
   if(miss.length)warn.unshift({t:'bad',m:`No compatible ${miss.join(', ')} found for ${target.prop}" / ${target.cells}S in the parts DB — try a different prop class or cell count.`});
-  // NDAA relaxation: filter emptied a slot so a non-NDAA part was used
-  if(target.ndaa){
-    const relaxed=Object.keys(idx).filter(c=>!idx[c]._ndaa).map(c=>SLOT_LBL[c]);
-    if(relaxed.length)warn.push({t:'warn',m:`NDAA-only could not be met for: ${relaxed.join(', ')} — no compliant + compatible option in the DB, so a non-NDAA part was substituted.`});
-  }
+  if(target.ndaa&&miss.length)warn.push({t:'warn',m:'Some required slots have no qualifying catalog match. The NDAA filter remains active.'});
   // alerts
   if(sim.twr&&sim.twr<2)warn.unshift({t:sim.twr<1.5?'bad':'warn',m:`Thrust-to-weight ≈ ${sim.twr.toFixed(2)}:1 — ${sim.twr<1.5?'will struggle to fly':'sluggish; lighter payload or bigger motors recommended'}.`});
   if(sim.time&&sim.time<target.time)warn.push({t:'warn',m:`Estimated endurance ${Math.round(sim.time)} min is below your ${target.time} min target — try a larger pack or lighter payload.`});
   if(!warn.length&&idx.batteries&&sim.twr>=2&&sim.time>=target.time)warn.push({t:'ok',m:`Estimated flight target met at ${sim.twr.toFixed(2)}:1 and ≈${Math.round(sim.time)} min.`});
-  return {idx,motorCount,sim,warn};
+  return {idx,motorCount,sim,warn,incomplete:miss.length>0};
 }
 
 // ── render ──
@@ -387,7 +390,7 @@ function checkBudget(){
   const note=document.getElementById('budget-status');
   note.textContent=message;
   note.hidden=!message;
-  document.getElementById('send').disabled=!!message;
+  document.getElementById('send').disabled=!!message||CURRENT.incomplete;
   document.querySelectorAll('#results .alert.ok').forEach(el=>el.hidden=!!message);
 }
 function renderBuild(b){
