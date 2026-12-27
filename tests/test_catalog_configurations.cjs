@@ -988,13 +988,11 @@ test('verified frame weights follow assembly hardware and exact stack spacing', 
   assert.equal(values.weight(large),141);
   const [other]=staged(input('FRM-1247',{fc_mounting_patterns_mm:[30.5]}));
   assert.equal(values.weight(other),null);
-  for (const [id,grams] of [['FRM-1244',[45.9,41.8]],['FRM-1264',[55,60]]]) {
-    const [parent,a,b]=staged(input(id));
-    assert.equal(values.weight(parent),null);
-    assert.deepEqual([values.weight(a),values.weight(b)],grams);
-    assert.deepEqual(parent.variant_ids,[a.pid,b.pid]);
-    assert.deepEqual(parent.catalog_conflicts.weight_g,parts[id].weight_g.prior);
-  }
+  const [parent,plate,canopy] = staged(input('FRM-1244'));
+  assert.equal(values.weight(parent),null);
+  assert.deepEqual([values.weight(plate),values.weight(canopy)],[45.9,41.8]);
+  assert.deepEqual(parent.variant_ids,[plate.pid,canopy.pid]);
+  assert.deepEqual(parent.catalog_conflicts.weight_g,parts[parent.pid].weight_g.prior);
 });
 
 test('HQProp 5030 glass mix and Gemfan 5045 carbon nylon retain exact listings and unit scope', () => {
@@ -1169,5 +1167,35 @@ test('standalone controller masses require the reviewed sensor, mounting and boa
     const [uncertain] = staged(input(id));
     assert.equal(uncertain.weight_g, null);
     assert.deepEqual(uncertain.catalog_conflicts.weight_g, parts[id].weight_g.prior);
+  }
+});
+
+test('listed kits use the documented assembly and keep alternative builds available', () => {
+  const cases = [
+    ['FRM-1271', 'STEEL', 125, 115],
+    ['FRM-1342', 'STEEL', 125, 115],
+    ['FRM-1264', 'MOUNT', 60, 55],
+    ['FRM-1036', 'STD', 129, 119],
+    ['FC-1160', 'A-LEGACY', 39.2, 42.4]
+  ];
+  for (const [pid, option, grams, alternate] of cases) {
+    const entry = parts[pid];
+    const [offer, ...variants] = staged(input(pid));
+    const match = variants.find(v => v.pid === pid + '-' + option);
+    assert.equal(values.weight(offer), grams);
+    assert.equal(values.weight(match), grams);
+    assert.equal(values.weight(variants.find(v => v !== match)), alternate);
+    assert.deepEqual(offer.variant_ids, variants.map(v => v.pid));
+    assert.deepEqual(offer.catalog_review.weight_g.prior, entry.weight_g.prior);
+    assert.equal(offer.catalog_review.weight_g.note.includes(entry.identifiers.sku), true);
+    const links = [offer.catalog_review.weight_g.source, ...(offer.catalog_references ?? [])];
+    assert.ok(links.includes(entry.identifiers.listing));
+    assert.equal(values.totals(values.rows([{pid,qty:2}], [offer,...variants])).weight, 2 * grams);
+    for (const change of [{sku:'OTHER'},{gtin:'000000000000'},{description:'New edition'}]) {
+      const [unmatched] = staged(input(pid, change));
+      assert.equal(values.weight(unmatched), null);
+      assert.ok(unmatched.catalog_conflicts.weight_g);
+      assert.equal(unmatched.variant_ids, undefined);
+    }
   }
 });

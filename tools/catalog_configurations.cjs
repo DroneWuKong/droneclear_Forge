@@ -1,6 +1,6 @@
-// A family ID stays valid for old builds. Only a selected configuration supplies
-// variant-specific measurements. Do not copy a family offer or compatibility
-// assumptions to a different winding, frame size or hardware revision.
+// Old builds retain their original IDs. A listing can specify one documented
+// assembly while the other configurations keep their own values and evidence.
+// Never copy a family offer or compatibility to an alternative configuration.
 // A single default in the feed must not masquerade as a family specification.
 function clearDefaults(parent, fields, tag) {
   for (const obj of [parent, parent.schema_data, parent.compatibility]) {
@@ -28,6 +28,17 @@ function configurations(parent, entry, reviewed_on, category) {
   const validUrl = s => /^https:\/\/[^/]+\/[^\s?#]+$/.test(s);
   if (!references.every(validUrl)) throw Error('Invalid reference for ' + parent.pid);
   if (references.length) parent.catalog_references = references;
+  // A mixed family has no common mass. The retailer may identify one
+  // configuration in the bill of materials for a specific SKU and GTIN.
+  const mass = entry.weight_g.value;
+  const listed = group.listed_option;
+  if (listed != null || (mass != null && options.some(o => o.weight_g !== mass))) {
+    const match = options.find(o => o.id === listed);
+    if (!parent.catalog_identifiers?.sku || !parent.catalog_identifiers.gtin ||
+        !match || mass == null || match.weight_g !== mass || parent.weight_g !== mass) {
+      throw Error('Invalid listed configuration for ' + parent.pid);
+    }
+  }
   const hasCurrent = options.some(o => o.amps != null);
   const hasLength = options.some(o => o.length_mm != null);
   const hasWindings = options.some(o => o.kv != null);
