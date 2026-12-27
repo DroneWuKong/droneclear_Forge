@@ -477,20 +477,60 @@
     return {...index,layout,records};
   }
 
+  function expandRecord(row, includeSearch = true) {
+    if (!Array.isArray(row.fields)) return row;
+    const {type,id,key}=row;
+    const [title,summary,date,source,sourceUrl,shared,suffix,refs,extra]=row.fields;
+    const citations=typeof refs==='string'
+      ? [{url:sourceUrl,title,source:type==='article'?source:'',date,kind:refs}] : refs;
+    return {type,id,key,title,summary,date,source,sourceUrl,destination:recordUrl(row),
+      datasetDestination:'',searchText:includeSearch && shared ? normalize(title+' '+summary)+suffix : suffix,citations,...extra};
+  }
+
   function expandResearch(index) {
     if (!index?.layout) return index;
     if (index.layout!==layout || !Array.isArray(index.records)) throw new Error('Unsupported research layout');
-    const records=index.records.map(row=>{
-      if (!Array.isArray(row.fields)) return row;
-      const {type,id,key}=row;
-      const [title,summary,date,source,sourceUrl,shared,suffix,refs,extra]=row.fields;
-      const citations=typeof refs==='string'
-        ? [{url:sourceUrl,title,source:type==='article'?source:'',date,kind:refs}] : refs;
-      return {type,id,key,title,summary,date,source,sourceUrl,destination:recordUrl(row),
-        datasetDestination:'',searchText:shared ? normalize(title+' '+summary)+suffix : suffix,citations,...extra};
-    });
     const {layout:ignored,...snapshot}=index;
-    return {...snapshot,records};
+    return {...snapshot,records:index.records.map(row=>expandRecord(row))};
+  }
+
+  // Private to a single edge request. Preserve the original array length for
+  // offsets, term weights and ambiguous IDs. Keep cross-type subject evidence
+  // and article versions used by the same ranking and citation code below.
+  function researchRowReader(header, params) {
+    if (header.layout!==layout || header.schema_version!==1 || header.records.length) throw new Error('Invalid research header');
+    const {layout:ignored,records,...meta}=header;
+    const id=text(params.get('record')).slice(0,500);
+    const summary=params.get('view')==='summary';
+    const query=text(params.get('q')).slice(0,240);
+    const patterns=queryTerms(query).map(termPattern);
+    const type=text(params.get('record_type'));
+    const scope=['uas','all-articles'].includes(params.get('scope'));
+    return {
+      index:{...meta,records},
+      add(row) {
+        if (id || summary) {
+          if (id && (recordKey(row)===id || `${row.type}:${row.id}`===id)) records.push(expandRecord(row,false));
+          else records.length++;
+          return;
+        }
+        const relevant=(!type || type==='all' || row.type===type) && (!scope || row.type==='article');
+        if (!relevant && !query) {records.length++;return;}
+        const record=expandRecord(row,Boolean(query && relevant));
+        const search=query && relevant && withoutPublisherBoilerplate(record.searchText || '');
+        if (query && (!relevant || !patterns.some(pattern=>pattern.test(search)))) {
+          const {type,title,summary,id,key,date,sourceUrl,destination,citations}=record;
+          const entities=record.entities || record.raw?.entities;
+          // Unmatched articles can still contribute aliases and citations.
+          records.push(relevant && type==='article'
+            ? {type,title,summary:scope ? summary : '',entities,id,key,date,sourceUrl,destination,citations}
+            : {type,title,entities,date,source_published_at:record.source_published_at});
+        } else {
+          if (!query) delete record.searchText;
+          records.push(record);
+        }
+      }
+    };
   }
 
   function projectResearch(index, params, policyContext) {
@@ -1054,7 +1094,7 @@
     STOPWORDS, TYPE_ORDER, text, normalize, termPattern, queryTerms, safeHttpUrl, parseDate, canonicalArticleSource,
     normalizeCitation, dedupeCitations, citationsFromFlag, citationsFromActor, citationsFromTtp,
     articleRecords, flagRecords, actorRecords, ttpRecords, buildCorpus, scoreRecord, rankEvidence, applyRetrievalPolicyPage,
-    packResearch, expandResearch,
+    packResearch, expandResearch, researchRowReader,
     evidencePacket, coverageFacts, htmlEscape, stableId, genericRecords, supplierRecords, compactRecord, recordKey, recordUrl, projectResearch, publicRecord, isUasArticle, sourceDateStatus, citationNumbers, renderResult, renderCitation, researchRequest, feedbackPayload, submitFeedback, fetchShadowStatus, shadowObservationPayload, submitShadowObservation, savedPacket, readSaved, writeSaved, boot
   };
 });

@@ -68,6 +68,8 @@ test('expanding shared fields restores merchant detail, search order and origina
     observed_at:'2026-12-26',expires_at:'2026-12-29',source_url:'https://shop.test/it/offer'
   }]}, {changes:[]}).map(ask.compactRecord);
   data.records.push(...input);
+  data.records.push({...data.records[0],type:'flag',id:'flag-1',key:'flag:1',
+    title:'Different flag',searchText:'unrelated',source_published_at:'2026-12-25'});
   data.records[0].citations[0].title='Different source headline';
   data.records[1].searchText='alternate searchable words';
   data.records[2].citations.push({...data.records[2].citations[0],url:'https://second.test/'});
@@ -75,9 +77,14 @@ test('expanding shared fields restores merchant detail, search order and origina
   const wire=JSON.parse(JSON.stringify(ask.packResearch(data)));
   assert.ok(JSON.stringify(wire).length<JSON.stringify(expected).length);
   assert.deepEqual(ask.expandResearch(wire),expected);
-  for(const q of ['q=JON-509','record=supplier_offer:SO-CARDS','view=summary','q=Shahed','q=alternate']){
+  for(const q of ['q=JON-509','record=supplier_offer:SO-CARDS','view=summary','q=Shahed','q=alternate',
+    'record_type=supplier_offer&q=JON-509','record_type=supplier_offer&offset=1',
+    'q=alternate&scope=uas','record=missing&offset=99','q=JON-509&after=2026-12-01','limit=2']){
     const params=new URLSearchParams(q);
     assert.deepEqual(ask.projectResearch(wire,params),ask.projectResearch(expected,params));
+    const reader=ask.researchRowReader({...wire,records:[]},params);
+    wire.records.forEach(row=>reader.add(JSON.parse(JSON.stringify(row))));
+    assert.deepEqual(ask.projectResearch(reader.index,params),ask.projectResearch(expected,params));
   }
   assert.deepEqual(ask.expandResearch(wire),expected);
   assert.throws(()=>ask.expandResearch({...wire,layout:'other'}),/layout/);

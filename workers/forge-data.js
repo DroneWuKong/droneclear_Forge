@@ -197,7 +197,8 @@ async function serveParsed(data, type, source, params, raw, env, context) {
 
 async function parseAndServe(raw, type, source, params, env, context) {
   try {
-    return await serveParsed(JSON.parse(raw), type, source, params, raw, env, context);
+    const data = type === 'research_index' && typeof raw === 'object' ? raw : JSON.parse(raw);
+    return await serveParsed(data, type, source, params, raw, env, context);
   } catch (error) {
     if (error?.code === 'DATASET_PUBLICATION_CONTROL') return resp({error:`Dataset ${type} failed publication controls`,type,source,details:error.validationErrors,action:'Publish a validated artifact before retrying.'},503,{'X-Data-Source':source});
     return resp(
@@ -481,7 +482,8 @@ export default {
       try {
         // A published transport manifest identifies the current index. Cached
         // legacy JSON can coexist after deployment and must not supersede it.
-        const raw = await (isArticle ? readArticleStaticJSON : readResearchStaticJSON)(env.ASSETS, request.url);
+        const raw = isArticle ? await readArticleStaticJSON(env.ASSETS, request.url)
+          : await readResearchStaticJSON(env.ASSETS, request.url, url.searchParams);
         if (raw !== null) {
           const result = await candidate(raw, source);
           return result || rejected;

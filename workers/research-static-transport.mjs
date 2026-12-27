@@ -1,4 +1,5 @@
 import {decodeKVJSON, KV_JSON_LIMITS} from './kv-json-transport.mjs';
+import research from '../forge-source/ask-pie-retrieval.js';
 
 export const RESEARCH_GZIP_PATH = '/research_index.json.gzip';
 const METADATA_PATH = '/research_index.metadata.json';
@@ -33,7 +34,47 @@ async function boundedBytes(response, limit) {
   return bytes;
 }
 
-async function readPagesStaticJSON(assets, requestUrl, gzipPath, metadataPath) {
+// Do not hold the inflated bytes, a UTF-16 document and an expanded catalog
+// together. Verify the complete publication even for a single record lookup.
+async function readResearchRows(response, metadata, params) {
+  const digest = new crypto.DigestStream('SHA-256');
+  const hash = digest.getWriter();
+  const decoder = new TextDecoder('utf-8', {fatal:true});
+  let encoded = 0, decoded = 0, tail = '', rows, expectRow = false;
+  const bounded = new TransformStream({
+    transform(chunk, controller) {
+      encoded += chunk.byteLength;
+      if (encoded > KV_JSON_LIMITS.encoded) throw new Error('Research asset exceeds its transport limit');
+      controller.enqueue(chunk);
+    }
+  });
+  const stream = response.body.pipeThrough(bounded).pipeThrough(new DecompressionStream('gzip'));
+  for await (const bytes of stream) {
+    decoded += bytes.byteLength;
+    if (decoded > metadata.uncompressed_bytes) throw new Error('Research asset exceeds declared size');
+    await hash.write(bytes);
+    const lines = (tail + decoder.decode(bytes, {stream:true})).split('\n');
+    tail = lines.pop();
+    if (tail.length > 1024*1024) throw new Error('Oversized research frame');
+    for (const line of lines) {
+      if (!rows) {
+        if (!line.endsWith(',"records":[')) throw new Error('Invalid research framing');
+        rows = research.researchRowReader(JSON.parse(line+']}'), params);
+      } else {
+        if (rows.index.records.length && !expectRow) throw new Error('Missing research separator');
+        expectRow = line.endsWith(',');
+        rows.add(JSON.parse(expectRow ? line.slice(0,-1) : line));
+      }
+    }
+  }
+  await hash.close();
+  const sha = Array.from(new Uint8Array(await digest.digest), byte => byte.toString(16).padStart(2,'0')).join('');
+  if (decoded !== metadata.uncompressed_bytes || sha !== metadata.sha256 ||
+      !rows || expectRow || tail + decoder.decode() !== ']}') throw new Error('Invalid research snapshot');
+  return rows.index;
+}
+
+async function readPagesStaticJSON(assets, requestUrl, gzipPath, metadataPath, params) {
   if (!assets) return null;
   const fetchAsset = async path => {
     const url = new URL(requestUrl);
@@ -58,11 +99,19 @@ async function readPagesStaticJSON(assets, requestUrl, gzipPath, metadataPath) {
     await response.body?.cancel();
     throw new Error('Research gzip asset must use identity HTTP content coding');
   }
+  if (params && metadata.framing === 'records-v1' && crypto.DigestStream) {
+    const declared = response.headers.get('Content-Length');
+    if (declared !== null && (!/^\d+$/.test(declared) || Number(declared)>KV_JSON_LIMITS.encoded)) {
+      await response.body?.cancel();
+      throw new Error('Research asset exceeds its transport limit');
+    }
+    return readResearchRows(response, metadata, params);
+  }
   return decodeKVJSON(await boundedBytes(response, KV_JSON_LIMITS.encoded), metadata);
 }
 
-export function readResearchStaticJSON(assets, requestUrl) {
-  return readPagesStaticJSON(assets, requestUrl, RESEARCH_GZIP_PATH, METADATA_PATH);
+export function readResearchStaticJSON(assets, requestUrl, params) {
+  return readPagesStaticJSON(assets, requestUrl, RESEARCH_GZIP_PATH, METADATA_PATH, params);
 }
 
 export function readArticleStaticJSON(assets, requestUrl) {
