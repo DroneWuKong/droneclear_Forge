@@ -1859,3 +1859,41 @@ test('secondary category readings cannot restore a disputed mass to a build', ()
   const independent = {weight_g:{prior:[96],status:'supported',note:'Scale reading for this revision'}};
   assert.deepEqual(check({catalog_review:independent}).catalog_review,independent);
 });
+test('Original BETAFPV Micro ratings are specific to the 500 mW module and band', () => {
+  const [low, sub, watt, second] = ['micro2g4','micro900','micro1w','micro900v2']
+    .map(suffix => 'TX-MAFIA-BETAFPV-' + suffix);
+  for (const [pid, band, seller, other] of [
+    [low, '2.4 GHz', 'HM-6627', watt],
+    [sub, '868/915 MHz', 'HM-6628', second],
+  ]) {
+    const [p] = staged(input(pid));
+    const history = p.catalog_review.weight_g;
+    assert.equal(values.weight(p), 52);
+    assert.equal(p.schema_data.weight_g, 52);
+    assert.equal(p.catalog_hardware.kind, 'product');
+    assert.equal(p.catalog_hardware.model, 'BETAFPV ELRS Micro TX ' + band + ' 500 mW');
+    assert.equal(p.frequency, band);
+    assert.equal(p.catalog_conflicts, undefined);
+    assert.deepEqual(history.prior, parts[pid].weight_g.prior);
+    assert.ok(history.note.includes(seller));
+    assert.match(history.note, /without (its|the) antenna/);
+    assert.match(history.source, /hobbymania\.com\.ua/);
+    assert.ok(p.catalog_references.includes(p.catalog_hardware.official.split('#')[0]));
+    assert.ok(p.catalog_references.includes(p.catalog_hardware.registry.split('#')[0]));
+    assert.ok(p.catalog_references.includes(p.catalog_hardware.reference));
+    assert.ok(p.catalog_references.some(url=>url.includes('support.betafpv.com/')));
+    assert.equal(p.hardware_revision, parts[pid].weight_g.revision);
+    for (const k of Object.keys(parts[pid].hardware.expected)) {
+      const [mismatch] = staged(input(pid,{[k]:'different'}));
+      assert.equal(values.weight(mismatch), null, k);
+      assert.equal(mismatch.catalog_hardware, undefined);
+      assert.deepEqual(mismatch.catalog_conflicts.weight_g, history.prior);
+    }
+    for (const override of [{name:parts[other].name},{layout_file:parts[other].hardware?.expected.layout_file || 'BETAFPV 900 Micro V2.json'}]) {
+      assert.equal(values.weight(staged(input(pid,override))[0]),null);
+    }
+  }
+  assert.ok(parts[sub].references.some(s=>s.includes('915mhz')));
+  assert.equal(staged(input(watt))[0].weight_g,null);
+  assert.equal(staged(input(second))[0].weight_g,54.8);
+});
