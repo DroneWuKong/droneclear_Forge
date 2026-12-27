@@ -23,7 +23,7 @@ header.page .sub{font:400 12px var(--mono);color:var(--text-d2);margin-top:6px}
 .layout{display:grid;grid-template-columns:300px 1fr;gap:18px;align-items:start}
 @media(max-width:860px){.layout{grid-template-columns:1fr}}
 .sidebar{background:var(--bg2);border:1px solid var(--border);border-radius:6px;position:sticky;top:62px;max-height:calc(100vh - 80px);overflow:auto}
-.ds-link{display:block;padding:9px 12px;border-left:2px solid transparent;cursor:pointer;border-bottom:1px solid var(--border2,#1c1c18)}
+.ds-link{display:block;text-decoration:none;padding:9px 12px;border-left:2px solid transparent;cursor:pointer;border-bottom:1px solid var(--border2,#1c1c18)}
 .ds-link:hover{background:var(--bg3)}
 .ds-link.active{border-left-color:var(--green);background:var(--bg3)}
 .ds-link .t{font:600 13px var(--body);color:var(--text)}
@@ -91,7 +91,7 @@ pre .k{color:var(--blue)}pre .s{color:var(--green)}pre .n{color:var(--amber)}
 // build time) then each /private/data/<file>. Renders array-of-objects as a
 // table, otherwise pretty-printed JSON. Dependency-free.
 const BASE='/private/data/';
-let INDEX=[], CUR=null, RAWMODE=false, CURDATA=null;
+let INDEX=[], CUR=null, RAWMODE=false, CURDATA=null, requestId=0;
 
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function fmtBytes(b){if(b>1e6)return (b/1e6).toFixed(1)+' MB';if(b>1e3)return (b/1e3).toFixed(0)+' KB';return b+' B';}
@@ -148,9 +148,10 @@ function render(){
   r.innerHTML=
     '<div class="tools">'+
       (canTable?('<button id="bTable" class="'+(!RAWMODE?'active':'')+'">Table</button><button id="bRaw" class="'+(RAWMODE?'active':'')+'">Raw JSON</button>'):'')+
-      '<input id="filter" placeholder="filter rows / text…">'+
+      '<input id="filter" aria-label="Filter rows or JSON lines" placeholder="filter rows / text…">'+
       '<a href="'+BASE+CUR.file+'" download>⤓ download</a>'+
-      '<span class="count">'+esc(cnt)+'</span>'+
+      '<span class="count" aria-live="polite" data-total="'+esc(cnt)+'">'+esc(cnt)+'</span>'+
+      '<span class="count" title="File size and SHA-256 match this release">File verified</span>'+
     '</div>'+meta+'<div id="out">'+body+'</div>';
   const bt=document.getElementById('bTable'),br=document.getElementById('bRaw');
   if(bt)bt.onclick=()=>{RAWMODE=false;render();};
@@ -159,30 +160,55 @@ function render(){
 }
 function filterView(q){
   q=(q||'').toLowerCase();const out=document.getElementById('out');
+  const count=document.querySelector('#reader .count');
   if(out.querySelector('table')){
-    out.querySelectorAll('tbody tr').forEach(tr=>{tr.style.display=(!q||tr.textContent.toLowerCase().includes(q))?'':'none';});
+    let matches=0;
+    out.querySelectorAll('tbody tr').forEach(tr=>{
+      const visible=!q||tr.textContent.toLowerCase().includes(q);
+      tr.style.display=visible?'':'none';
+      if(visible)matches++;
+    });
+    count.textContent=q?matches+' of '+count.dataset.total:count.dataset.total;
   }else{
-    // pre: simple show/hide by re-rendering with highlight is overkill; just scroll-hint
     const pre=out.querySelector('pre');if(!pre)return;
-    if(!q){pre.innerHTML=pre.dataset.full||pre.innerHTML;return;}
+    if(!q){out.innerHTML=prettyJSON(CURDATA);count.textContent=count.dataset.total;return;}
+    const lines=JSON.stringify(CURDATA,null,2).split('\n').filter(line=>line.toLowerCase().includes(q));
+    pre.textContent=lines.join('\n');
+    count.textContent=lines.length+' matching lines';
   }
 }
 async function loadDS(file){
+  const id=++requestId;
   CUR=INDEX.find(d=>d.file===file);RAWMODE=false;
   document.querySelectorAll('.ds-link').forEach(a=>a.classList.toggle('active',a.dataset.file===file));
   const r=document.getElementById('reader');r.innerHTML='<div id="status2">loading '+esc(file)+'…</div>';
   try{
     const res=await fetch(BASE+file,{cache:'no-store'});
     if(!res.ok)throw new Error(res.status);
-    CURDATA=await res.json();render();
+    const raw=await res.arrayBuffer();
+    const hash=await crypto.subtle.digest('SHA-256',raw);
+    if(id!==requestId)return;
+    const hex=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+    if(raw.byteLength!==CUR.bytes||hex!==CUR.sha256)throw Error('file differs from this release, reload the index');
+    const data=JSON.parse(new TextDecoder().decode(raw));
+    if(id!==requestId)return;
+    CURDATA=data;render();
     if(window.matchMedia('(max-width:860px)').matches){document.querySelector('.layout').classList.remove('menu-open');r.scrollIntoView({behavior:'smooth',block:'start'});}
     history.replaceState(null,'','#'+file);
-  }catch(e){r.innerHTML='<div id="status2">could not load ('+e.message+'). If you were signed out, reload and enter the access password.</div>';}
+  }catch(e){if(id===requestId)r.innerHTML='<div id="status2">could not load ('+esc(e.message)+'). If you were signed out, reload and enter the access password.</div>';}
 }
 function renderNav(){
   let h='';
-  INDEX.forEach(d=>{h+='<a class="ds-link" data-file="'+d.file+'" onclick="loadDS(\''+d.file+'\')"><div class="t">'+esc(d.label)+'</div><div class="d">'+esc(d.desc||'')+'</div><div class="sz">'+fmtBytes(d.bytes||0)+(d.source_generated?' · source '+esc(d.source_generated):' · source date unavailable')+'</div></a>';});
+  INDEX.forEach(d=>{
+    const date=d.reviewed_on?'Reviewed '+d.reviewed_on:d.source_generated?'Source '+d.source_generated.slice(0,10):'Source undated';
+    h+='<a class="ds-link" href="#'+esc(d.file)+'" data-file="'+esc(d.file)+'"><div class="t">'+esc(d.label)+'</div><div class="d">'+esc(d.desc||'')+'</div><div class="sz">'+fmtBytes(d.bytes||0)+' · '+esc(date)+'</div></a>';
+  });
   document.getElementById('nav-list').innerHTML=h||'<div id="status">no datasets available.</div>';
+  document.querySelectorAll('.ds-link').forEach(a=>a.addEventListener('click',event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
+    event.preventDefault();
+    loadDS(a.dataset.file);
+  }));
 }
 (async function(){
   try{

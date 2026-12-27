@@ -2670,6 +2670,8 @@ def export_private_dossiers(repo_root, data_ref):
                 payload = json.load(handle)
             meta = payload.get('meta', {}) if isinstance(payload, dict) else {}
             generated = meta.get('generated') or meta.get('generated_at') or meta.get('as_of')
+            if isinstance(payload, dict):
+                generated = generated or payload.get('generated') or payload.get('generated_at')
             count = len(payload) if isinstance(payload, list) else None
             if count is None and isinstance(payload, dict):
                 arrays = [len(v) for v in payload.values() if isinstance(v, list)]
@@ -2698,10 +2700,11 @@ def export_private_dossiers(repo_root, data_ref):
         if os.path.isfile(src):
             shutil.copy2(src, os.path.join(data_out, outname))
             provenance = artifact(rel, src, '/private/data/' + outname)
+            if outname in ('ddg-review.json', 'ddg_program_update.json'):
+                provenance['reviewed_on'] = json.loads(Path(src).read_text())['reviewed_on']
             if outname == 'ddg-review.json':
                 # A mixed record has no meaningful single row count.
                 provenance.pop('records', None)
-                provenance['reviewed_on'] = json.loads(Path(src).read_text())['reviewed_on']
             data_index.append({'file': outname, 'label': label, 'desc': desc,
                                'upstream_ref': data_ref, **provenance})
     with open(os.path.join(data_out, 'index.json'), 'w', encoding='utf-8') as f:
