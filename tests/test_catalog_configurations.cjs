@@ -34,7 +34,7 @@ test('each option has a stable identity, independent values and review evidence'
     for (const o of options) {
       const c = index.get(i+'-'+o.id);
       assert.deepEqual(c.catalog_variant,{parent:i,label:o.label});
-      assert.equal(c.category,'test');
+      assert.equal(c.category,p.category ?? 'test');
       assert.equal(c.ndaa_compliant,null);
       assert.equal(c.weight_g,o.weight_g);
       assert.equal(c.schema_data.weight_g,o.weight_g);
@@ -1003,5 +1003,28 @@ test('HQProp 5030 glass mix and Gemfan 5045 carbon nylon retain exact listings a
   for (const item of wrong) {
     assert.equal(values.weight(item),null);
     assert.deepEqual(item.catalog_conflicts.weight_g,parts[item.pid].weight_g.prior);
+  }
+});
+
+test('JohnnyFPV V3 Pro winding selection keeps the family weight unresolved', () => {
+  const [family,low,mid,high] = staged(input('MTR-1006'));
+  assert.equal(values.weight(family),null);
+  assert.deepEqual(family.catalog_conflicts.weight_g,[52,35]);
+  assert.deepEqual(family.variant_ids,['MTR-1006-K1750','MTR-1006-K1950','MTR-1006-K2550']);
+  assert.deepEqual([low,mid,high].map(m => [m.kv,values.weight(m)]),[[1750,34],[1950,35],[2550,35]]);
+  assert.equal(values.totals(values.rows([{pid:low.pid,qty:4}],[low])).weight,136);
+  assert.equal(staged(input(family.pid,{stator_size:'2807'})).length,1);
+});
+
+test('Eclipse 005SL and XING Camo use the matched system and original lead scope', () => {
+  const [system,motor] = staged(input('CAM-1048'),input('MTR-1220'));
+  assert.deepEqual([system,motor].map(values.weight),[44,34.4]);
+  assert.deepEqual(system.catalog_review.weight_g.prior,[10,7]);
+  assert.deepEqual(motor.catalog_review.weight_g.prior,[30,39]);
+  assert.match(system.catalog_review.weight_g.note,/5\.1 mm/);
+  assert.match(motor.catalog_review.weight_g.note,/160 mm/);
+  for (const row of staged(input('CAM-1048',{sku:'OTHER'}), input('MTR-1220',{kv:2450}))) {
+    assert.equal(values.weight(row),null);
+    assert.deepEqual(row.catalog_conflicts.weight_g,parts[row.pid].weight_g.prior);
   }
 });
