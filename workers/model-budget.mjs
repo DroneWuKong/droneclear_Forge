@@ -1,3 +1,4 @@
+import { scheduleReport } from './report-refresh.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { budgetDecision } from './proxy-policy.mjs';
 import { reserveSupplier, settleSupplier, supplierBudgetStatus } from './supplier-budget.mjs';
@@ -6,6 +7,45 @@ export class ModelBudget extends DurableObject {
     super(ctx, env);
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS budget (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
     ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS supplier_budget (month TEXT PRIMARY KEY, value TEXT NOT NULL)');
+  }
+  // These synchronous operations run in a dedicated object, isolated from quota state.
+  issueReportTicket() {
+    const token = crypto.randomUUID();
+    this.ctx.storage.kv.put('ticket', {token, until:Date.now()+60000});
+    return token;
+  }
+  redeemReportTicket(token) {
+    const kv = this.ctx.storage.kv;
+    const ticket = kv.get('ticket');
+    if (!ticket || ticket.until <= Date.now() || ticket.token !== token) return false;
+    kv.delete('ticket');
+    return true;
+  }
+  recordReportCheck(state) {
+    this.ctx.storage.kv.put('lastCheck', {state, checked:new Date().toISOString()});
+  }
+  lastReportCheck() {
+    return this.ctx.storage.kv.get('lastCheck') || null;
+  }
+  beginReport(revision) {
+    const kv = this.ctx.storage.kv;
+    const prior = kv.get('refresh');
+    if (prior?.until > Date.now() && (prior.lease || prior.revision === revision)) {
+      return {state:prior.failures && !prior.lease ? 'backoff' : 'pending'};
+    }
+    const lease = crypto.randomUUID();
+    kv.put('refresh', {lease, revision, until:Date.now()+120000,
+      failures:prior?.revision === revision ? prior.failures : 0});
+    return {lease};
+  }
+  finishReport(lease, success) {
+    const kv = this.ctx.storage.kv;
+    const prior = kv.get('refresh');
+    if (!lease || prior?.lease !== lease) return;
+    const failures = success ? 0 : Math.min(6, prior.failures+1);
+    // Allow KV to propagate before another location can spend on this revision.
+    const delay = success ? 90000 : Math.min(3600000, 120000 * 2 ** (failures-1));
+    kv.put('refresh', {revision:prior.revision, failures, until:Date.now()+delay});
   }
   async reserve({ units }) {
     return this.ctx.storage.transactionSync(() => {
@@ -46,4 +86,4 @@ export class ModelBudget extends DurableObject {
     return supplierBudgetStatus(row ? JSON.parse(row.value) : {month, entries:{}});
   }
 }
-export default { fetch() { return new Response('Not found', { status: 404 }); } };
+export default { scheduled:scheduleReport, fetch() { return new Response('Not found', { status: 404 }); } };

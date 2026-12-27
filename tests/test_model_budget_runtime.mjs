@@ -58,3 +58,36 @@ test('supplier dollar reservations serialize, settle, and survive a restart', as
     assert.equal(retry.duplicate,true);assert.equal(retry.entry.status,'settled');
   } finally {await runtime?.dispose();await rm(directory,{recursive:true,force:true});}
 });
+
+test('refresh tickets are single-use and simultaneous report requests share one lease',async()=>{
+  const source = `export { ModelBudget } from './workers/model-budget.mjs';
+    import {coordinator} from './workers/report-refresh.mjs';
+    export default { async fetch(req,env) {
+      const {method,args} = await req.json();
+      return Response.json({result:await coordinator(env)[method](...args)});
+    }};`;
+  const bundle=await build({stdin:{contents:source,resolveDir:fileURLToPath(new URL('..',import.meta.url))},
+    bundle:true,format:'esm',platform:'browser',external:['cloudflare:workers'],write:false});
+  const runtime=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundle.outputFiles[0].text,
+    compatibilityDate:'2026-09-09',durableObjects:{MODEL_BUDGET:{className:'ModelBudget',useSQLite:true}}}));
+  const call=async(method,...args)=>(await (await runtime.dispatchFetch('https://local.test/',{
+    method:'POST',body:JSON.stringify({method,args})})).json()).result;
+  try {
+    const token=await call('issueReportTicket');
+    assert.equal(await call('redeemReportTicket','bad'),false);
+    const race=await Promise.all(Array.from({length:5},()=>call('redeemReportTicket',token)));
+    assert.equal(race.filter(Boolean).length,1);
+    const claims=await Promise.all(Array.from({length:10},()=>call('beginReport','a')));
+    assert.equal(claims.filter(c=>c.lease).length,1);
+    const {lease}=claims.find(c=>c.lease);
+    await call('finishReport','other-lease',true);
+    assert.equal((await call('beginReport','b')).state,'pending');
+    await call('finishReport',lease,true);
+    assert.equal((await call('beginReport','a')).state,'pending');
+    const next=await call('beginReport','b');
+    assert.ok(next.lease);
+    await call('finishReport',next.lease,false);
+    assert.equal((await call('beginReport','b')).state,'backoff');
+    assert.ok((await call('beginReport','c')).lease);
+  } finally {await runtime.dispose();}
+});

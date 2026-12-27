@@ -348,3 +348,113 @@ test('only an authorized current standard report is readable by Wingman',async t
   values.set('flags','[]');
   assert.equal((await latest()).status,409);
 });
+
+import {scheduledWingmanReport} from '../workers/compliance-report.js';
+import {scheduleReport} from '../workers/report-refresh.mjs';
+
+function refreshFixture(t) {
+  const flags=[{id:'first',title:'Real change',severity:'info',change_kind:'new'}];
+  const brief={date:'2026-12-27',flag_ids:['first'],signal_summary:{total_flags:1}};
+  const values=new Map();
+  const publish=()=>{
+    values.set('flags',JSON.stringify(flags));
+    values.set('pie_brief',JSON.stringify(brief));
+  };
+  publish();
+  const state={models:0,saves:0,allowed:true};
+  const stub={
+    issueReportTicket:()=>state.ticket=crypto.randomUUID(),
+    redeemReportTicket:token=>{if (!token || token!==state.ticket) return false; state.ticket=null; return true;},
+    beginReport:()=>state.busy ? {state:'pending'} : {lease:'lock'},
+    finishReport:(lease,success)=>{assert.equal(lease,'lock');state.saved=success;},
+    recordReportCheck:status=>state.status=status,lastReportCheck:()=>state.status,
+    reserve:()=>({allowed:state.allowed}),
+  };
+  const env={WINGMAN_PROXY_SECRET:'test',OPENAI_API_KEY:'fake',
+    PIE_OUTPUTS:{get:async k=>values.get(k),put:async(k,v,options)=>{
+      assert.equal(options.expirationTtl,172800);
+      if(state.writeFails) throw Error('KV unavailable');
+      state.saves++;values.set(k,v);
+    }},MODEL_BUDGET:{idFromName:x=>x,get:()=>stub}};
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(url==='https://uas-forge.com/api/wingman/report/refresh'){
+      assert.equal(options.redirect,'error');
+      assert.deepEqual(Object.keys(options.headers),['X-Report-Ticket']);
+      const res=await scheduledWingmanReport(new Request(url,options),env);
+      assert.doesNotMatch(await res.clone().text(),/executive_summary|summary|PIE-|Real change/);
+      return res;
+    }
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    assert.ok(JSON.parse(options.body).input.includes(flags[0].title));
+    state.models++;
+    state.duringModel?.();
+    return Response.json({status:'completed',model:'model-test',output:[{content:[{
+      type:'output_text',text:'{"executive_summary":"Real change [F1]"}'}]}]});
+  });
+  return {flags,brief,values,state,publish,env,cron:()=>scheduleReport({},env),
+    read:(body={},secret)=>readWingmanReport(request(body,secret),env)};
+}
+
+test('scheduled report refresh is private, skips unchanged inputs, and detects either same-day change',async t=>{
+  const {env,cron,state,read,flags,brief,publish}=refreshFixture(t);
+  assert.equal((await scheduledWingmanReport(request(),env)).status,401);
+  assert.equal((await read({refresh:true},'bad')).status,401);
+  assert.equal((await read({check_status:true},'bad')).status,401);
+  assert.equal((await read()).status,404);
+  await cron();
+  assert.equal(state.status,'generated');
+  const first=await (await read()).json();
+  assert.equal(first.trigger,'scheduled');
+  assert.equal(first.summary,'Real change [F1 · Source date unavailable]');
+  await cron();
+  assert.equal((await (await read({check_status:true})).json()).scheduled,'current');
+  assert.equal((await (await read({refresh:true})).json()).report_id,first.report_id);
+  assert.equal(state.models,1);
+  flags[0].title='Corrected development';publish();
+  assert.equal((await read()).status,409);
+  await cron();
+  assert.notEqual((await (await read()).json()).report_id,first.report_id);
+  brief.headline='Updated daily evidence';publish();
+  state.busy=true;
+  assert.equal((await read({refresh:true})).status,202);
+  state.busy=false;
+  const newer=await (await read({refresh:true,subject:'ignored'})).json();
+  assert.equal(newer.trigger,'wingman');
+  assert.equal(state.models,3);
+  assert.equal(state.saves,3);
+});
+
+test('mismatched, failing or superseded inputs never yield an obsolete report',async t=>{
+  const {state,brief,publish,read,cron}=refreshFixture(t);
+  brief.flag_ids=['different'];publish();
+  await assert.rejects(cron(),/503/);
+  assert.equal(state.models,0);
+  brief.flag_ids=['first'];publish();
+  state.allowed=false;
+  await assert.rejects(cron(),/429/);
+  assert.equal(state.saved,false);
+  state.allowed=true;
+  state.duringModel=()=>{brief.headline='Changed during generation';publish();};
+  await assert.rejects(cron(),/409/);
+  assert.equal(state.saves,0);
+  state.duringModel=null;state.writeFails=true;
+  await assert.rejects(cron(),/503/);
+  assert.equal((await read()).status,404);
+  state.writeFails=false;
+  await cron();
+  assert.equal(state.saves,1);
+  assert.equal((await read()).status,200);
+});
+
+test('scheduled renewal precedes expiry and no-change editions do not require AI',async t=>{
+  const {flags,state,publish,read,cron}=refreshFixture(t);
+  flags[0].change_kind='baseline';publish();
+  await cron();
+  const first=await (await read()).json();
+  t.mock.method(Date,'now',()=>Date.parse(first.generated)+43*3600000);
+  assert.equal((await read()).status,200);
+  await cron();
+  assert.equal(state.models,0);
+  assert.equal(state.saves,2);
+  assert.notEqual((await (await read()).json()).report_id,first.report_id);
+});

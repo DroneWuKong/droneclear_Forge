@@ -144,11 +144,21 @@ const WingmanEvidence = (() => {
       const getReport = async () => {
         if (!secret || !wantsReport) return null;
         try {
-          const res = await request('/api/wingman/report',{method:'POST',cache:'no-store',
-            headers:{'X-Proxy-Secret':secret},signal:AbortSignal.timeout(12000)});
-          return res.ok ? await res.json() : null;
+          const signal = AbortSignal.timeout(90000);
+          for (let attempt=0; attempt<30 && !signal.aborted; attempt++) {
+            const res = await request('/api/wingman/report',{method:'POST',cache:'no-store',
+              headers:{'X-Proxy-Secret':secret,'Content-Type':'application/json'},
+              body:JSON.stringify({refresh:true}),signal});
+            if (res.status !== 202) return res.ok ? await res.json() : null;
+            await new Promise(resolve=>setTimeout(resolve,3000));
+          }
+          return null;
         } catch { return null; }
       };
+      if (secret && wantsReport) {
+        cache.delete('pie_brief');
+        cache.delete('flags');
+      }
       const [feeds, report] = await Promise.all([refresh(),getReport()]);
       return select(feeds,query,report);
     }
