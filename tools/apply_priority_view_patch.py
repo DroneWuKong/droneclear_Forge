@@ -57,10 +57,10 @@ REPLACEMENTS = (
     'pie-search.html': (""",
     ),
     Replacement(
-        'build_static.py',
-        "'priorities/':      'https://uas-patterns.com/priorities/'",
-        "    'patterns-home/':  'https://uas-patterns.com/patterns-home/',\n    'clock/':          'https://uas-patterns.com/clock/',",
-        "    'patterns-home/':  'https://uas-patterns.com/patterns-home/',\n    'priorities/':      'https://uas-patterns.com/priorities/',\n    'clock/':          'https://uas-patterns.com/clock/',",
+        'tools/build_navigation.py',
+        " priorities ",
+        " patterns brief ",
+        " priorities patterns brief ",
     ),
     Replacement(
         'build_static.py',

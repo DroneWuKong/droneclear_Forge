@@ -229,6 +229,15 @@ jobs:
       - name: Audit built routes and copied metadata
         run: python tools/audit_public_site.py --site-dir build --built --all --strict --require-catalog --dry-run
 
+      - name: Verify Patterns ownership in rendered metadata
+        run: |
+          for slug in priorities ask-pie actors adversary-bom data-status entity-graph evasion evidence-lab forecast-accountability market-lens mirroring pie-trends ttps; do
+            url="https://uas-patterns.com/$slug/"
+            grep -F "<link rel=\"canonical\" href=\"$url\"" "build/$slug/index.html"
+            grep -F "<meta property=\"og:url\" content=\"$url\"" "build/$slug/index.html"
+            grep -F "<loc>$url</loc>" build/sitemap-patterns.xml
+          done
+
       - name: Verify built Actor event surface and immutable helper asset
         run: |
           test -f build/actors/index.html
