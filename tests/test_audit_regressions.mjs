@@ -391,3 +391,18 @@ test('Wingman rechecks live editions, isolates private summaries and reports mis
   assert.equal(next.edition,edition);
   assert.ok(!next.rows.some(s=>s.kind==='Owner report'));
 });
+
+test('Wingman resolves observed Groq citation formats, preserving literal source IDs and dates',()=>{
+  const flag={ref:'S1',kind:'Flag',id:'publisher-OBS-a111',date:'2026-03-02'};
+  const article={ref:'S2',kind:'Article',url:'https://example.org/a'};
+  const records=[flag,article];
+  for (const ref of ['[Source: S1]','【S1】','［S1］','(source S1)','[s1]']) {
+    const answer=WingmanEvidence.formatAnswer('publisher‑OBS‑a111 2026‑03‑02 '+ref,records);
+    assert.equal(answer.text,'publisher-OBS-a111 2026-03-02 [S1]');
+    assert.deepEqual(answer.citations,[flag]);
+    assert.deepEqual(WingmanEvidence.formatAnswer(ref,records).citations,[flag]);
+  }
+  assert.deepEqual(WingmanEvidence.formatAnswer('[S1, S2]',records).citations,records);
+  assert.deepEqual(WingmanEvidence.formatAnswer('【S100】',records).citations,[]);
+  assert.equal(WingmanEvidence.formatAnswer('unrelated‑term 2026‑03‑05',records).text,'unrelated‑term 2026‑03‑05');
+});
