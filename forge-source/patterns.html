@@ -104,6 +104,7 @@ a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
 /* ── Severity dot ── */
 .sev{width:8px;height:8px;border-radius:50%;display:inline-block;flex-shrink:0}
 .sev-critical{background:var(--red);box-shadow:0 0 6px #ef444466}
+.sev-high{background:#ea580c}
 .sev-warning{background:var(--warning);box-shadow:0 0 6px #f9731666}
 .sev-info{background:var(--blue);box-shadow:0 0 6px #3b82f666}
 .sev-prediction{background:var(--purple);box-shadow:0 0 6px #a78bfa66}
@@ -2042,7 +2043,7 @@ function renderBriefPanel(b){
     const ids = b.flag_ids || [];
     const fromBrief = Object.values(sev);
     const hasFlagsArr = (typeof FLAGS !== 'undefined' && Array.isArray(FLAGS) && FLAGS.length);
-    const source = fromBrief.length ? fromBrief : (hasFlagsArr ? FLAGS.map(f => f.severity || 'info') : []);
+    const source = fromBrief.length ? fromBrief : (hasFlagsArr ? FLAGS.map(flagSeverity) : []);
     const totalFlags = (ids.length || fromBrief.length) || (hasFlagsArr ? FLAGS.length : 0);
     sig = {
       critical:    source.filter(s => s === 'critical').length,
@@ -2359,7 +2360,8 @@ function toggleFilterSection(header) {
 
 // ── Severity filters (hide-toggle: all start ON, click to hide) ──
 function flagSeverity(f) {
-  return f.severity || FLAG_META[f.flag_type]?.sev || 'info';
+  const value = f.severity || FLAG_META[f.flag_type]?.sev;
+  return ['critical','high','warning','info','prediction'].includes(value) ? value : 'info';
 }
 
 function renderFilters() {
@@ -2422,7 +2424,7 @@ function renderFilters() {
 }
 
 // ── Severity sort weight ──
-const SEV_WEIGHT = {critical:0, warning:1, info:2, prediction:3};
+const SEV_WEIGHT = {critical:0, high:1, warning:2, info:3, prediction:4};
 
 // ── Smart grouping logic ──
 function getGroupKey(f) {
@@ -2560,7 +2562,7 @@ function renderFlags() {
   else if (sortVal === "confidence-asc") flags.sort((a,b) => (a.confidence||0) - (b.confidence||0));
   else if (sortVal === "date-desc") flags.sort((a,b) => (b.timestamp||"").localeCompare(a.timestamp||""));
   else if (sortVal === "date-asc") flags.sort((a,b) => (a.timestamp||"").localeCompare(b.timestamp||""));
-  else if (sortVal === "severity") flags.sort((a,b) => (SEV_WEIGHT[(FLAG_META[a.flag_type]||{}).sev]||9) - (SEV_WEIGHT[(FLAG_META[b.flag_type]||{}).sev]||9));
+  else if (sortVal === "severity") flags.sort((a,b) => SEV_WEIGHT[flagSeverity(a)] - SEV_WEIGHT[flagSeverity(b)]);
   else if (sortVal === "type") flags.sort((a,b) => (a.flag_type||"").localeCompare(b.flag_type||""));
 
   // Count display
@@ -2694,7 +2696,7 @@ function renderFlags() {
     const regions = extractRegions(f);
     const regionTags = regions.length ? regions.map(r => `<span class="badge badge-blue" style="font-size:10px;padding:1px 5px">${r}</span>`).join(" ") : "";
     return `<div class="flag-card" data-id="${esc(f.id)}">
-      <span class="sev sev-${m.sev}"></span>
+      <span class="sev sev-${flagSeverity(f)}"></span>
       <div style="flex:1;min-width:0">
         <div class="meta">
           <span class="badge ${m.badge}">${m.icon} ${m.label}</span>
@@ -2781,7 +2783,7 @@ function renderFlagDetail() {
   const _d = f.timestamp ? new Date(f.timestamp) : null;
   const date = (_d && !isNaN(_d)) ? _d.toLocaleDateString() : '';
   document.getElementById("flag-modal-meta").innerHTML =
-    `<span class="sev sev-${m.sev}"></span>
+    `<span class="sev sev-${flagSeverity(f)}"></span>
      <span class="badge ${m.badge}">${m.icon||""} ${m.label||""}</span>
      <span style="font:10px var(--mono);color:var(--text-d)">${date}</span>`;
   document.getElementById("flag-modal-title").textContent = f.title || "";
