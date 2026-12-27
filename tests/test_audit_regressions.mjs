@@ -397,7 +397,7 @@ test('Wingman resolves observed Groq citation formats, preserving literal source
   const flag={ref:'S1',kind:'Flag',id:'publisher-OBS-a111',date:'2026-03-02'};
   const article={ref:'S2',kind:'Article',url:'https://example.org/a'};
   const records=[flag,article];
-  for (const ref of ['[Source: S1]','【S1】','［S1］','(source S1)','[s1]']) {
+  for (const ref of ['[Source: S1]','[\u200bS1】','【S1\u200b】','【S1】','［S1］','(source S1)','[s1]']) {
     const answer=WingmanEvidence.formatAnswer('publisher‑OBS‑a111 2026‑03‑02 '+ref,records);
     assert.equal(answer.text,'publisher-OBS-a111 2026-03-02 [S1]');
     assert.deepEqual(answer.citations,[flag]);
