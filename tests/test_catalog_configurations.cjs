@@ -1505,3 +1505,33 @@ test('Vantac Lite 2.4 GHz requires the matching external module and band', () =>
     assert.deepEqual(other.catalog_conflicts.weight_g,parts[id].weight_g.prior);
   }
 });
+
+test('OEM packaging and kit totals preserve conflicts, source scope and unit prices', () => {
+  const ids = ['C2DL-0002','C2DL-0003','C2DL-0004','C2DL-0005','CC-1019'];
+  const rows = staged(...ids.map(id => input(id)));
+  const index = new Map(rows.map(r => [r.pid,r]));
+  const kit = index.get('C2DL-0005');
+  assert.equal(values.weight(kit),536 + 98);
+  assert.match(values.weightNote(kit),/controller.*air unit/i);
+  assert.equal(values.weight(index.get('C2DL-0002')),100);
+  assert.equal(values.weight(index.get('CC-1019')),271);
+  for (const id of ids) {
+    const r = index.get(id);
+    assert.deepEqual(r.catalog_review.weight_g.prior,parts[id].weight_g.prior);
+    assert.equal(r.price_usd,19);
+    assert.equal(r.schema_data.weight_g,values.weight(r));
+    const options = parts[id].configurations?.options;
+    if (!options) continue;
+    assert.equal(values.weight(r),null);
+    assert.deepEqual(r.catalog_conflicts.weight_g,parts[id].weight_g.prior);
+    assert.deepEqual(r.variant_ids.map(pid => values.weight(index.get(pid))),
+      id === 'C2DL-0003' ? [122,137,425,260] : [26,52,52.9]);
+    for (const pid of r.variant_ids) {
+      assert.equal(index.get(pid).catalog_variant.parent,id);
+      assert.equal(values.price(index.get(pid)).amount,null);
+    }
+  }
+  const snapshot = structuredClone(rows);
+  staged(...rows);
+  assert.deepEqual(rows,snapshot);
+});
