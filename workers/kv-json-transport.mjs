@@ -1,4 +1,4 @@
-// Paired with Ai-Project/scripts/publish_kv_json.py. Deploy this reader before
+// Paired with UAS-Patterns/scripts/publish_kv_json.py. Deploy this reader before
 // publishing compressed values. Metadata and bytes belong to one KV write.
 export const KV_JSON_LIMITS = Object.freeze({encoded: 25 * 1024 * 1024, decoded: 64 * 1024 * 1024});
 const SCHEMA = 'kv-json-gzip-v1';

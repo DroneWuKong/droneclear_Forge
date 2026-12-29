@@ -1,0 +1,40 @@
+name: Publish changed Forge snapshots
+on:
+  schedule:
+    - cron: '25,55 * * * *'
+  workflow_dispatch:
+concurrency:
+  group: check-private-forge-release
+  cancel-in-progress: false
+permissions:
+  contents: read
+  actions: write
+jobs:
+  check:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: MidwestNiceUAS/UAS-Forge
+          ref: main
+          path: _release
+          ssh-key: ${{ secrets.UAS_RELEASE_READER }}
+          persist-credentials: false
+          sparse-checkout: release.json
+          sparse-checkout-cone-mode: false
+      - name: Check live revision and dispatch production only when needed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          revision=$(git -C _release rev-parse HEAD)
+          for host in uas-patterns.com uas-forge.com; do
+            live=$(curl --retry 2 -fsSL --max-time 30 "https://$host/build-manifest.json?revision=$revision" | jq -er .upstream_ref)
+            echo "$host at $live, available $revision"
+            if [[ "$live" != "$revision" ]]; then
+              gh workflow run cloudflare-pages-deploy.yml --repo "$GITHUB_REPOSITORY" --ref master -f mode=deploy
+              exit 0
+            fi
+          done

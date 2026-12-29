@@ -15,7 +15,7 @@ Do not maintain public record counts, coverage dates, or freshness claims by han
 forge-source/dataset_catalog.json
 ```
 
-The catalog is generated from the real `DroneWuKong/Ai-Project` corpus and records, for each major public dataset:
+The catalog is generated from the real `MidwestNiceUAS/UAS-Patterns` corpus and records, for each major public dataset:
 
 - purpose and public surface;
 - current, historical, reference, evidence, forecast, or operations role;
@@ -33,7 +33,7 @@ Current analytic datasets may fail closed when stale or malformed. Historical an
 python3 build_static.py --offline
 ```
 
-The static builder writes the deployable site to `build/`. Local builds use committed inputs. Upstream builds must instead pass `--data-ref <40-character-commit>` and configure `GITHUB_PAT`; failed synchronization stops the build. `--data-dir <directory>` explicitly selects local PIE inputs. Source files are staged in a temporary directory and are never overwritten. `build/build-manifest.json` records input and artifact hashes. Private exports require `--include-private` and the same pinned upstream commit. See [repair and rollout notes](docs/AUDIT_REPAIRS_2026-09-09.md).
+The static builder writes the deployable site to `build/`. Local builds use committed inputs. Production builds run `UAS_RELEASE_DIR=/path/to/UAS-Forge python3 tools/build_pages.py` using the read-only release key; failed synchronization stops the build. `--data-dir <directory>` explicitly selects local PIE inputs. Source files are staged in a temporary directory and are never overwritten. `build/build-manifest.json` records input and artifact hashes. Private exports require `--include-private` and the same pinned upstream commit. See [repair and rollout notes](docs/AUDIT_REPAIRS_2026-09-09.md).
 
 ## Software-only validation
 
@@ -117,9 +117,9 @@ Cloudflare Pages deploys from `master` using the project configuration in `wrang
 
 | Setting | Value |
 |---|---|
-| Build command | `python3 build_static.py --offline` |
+| Build command | `python3 tools/build_pages.py` |
 | Publish directory | `build` |
-| Primary data source | `DroneWuKong/Ai-Project` |
+| Primary data source | `MidwestNiceUAS/UAS-Patterns` |
 | Public data quality | `/miner-health/` |
 | Intel pipeline operations | `/intel-health/` |
 

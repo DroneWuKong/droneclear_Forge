@@ -9,15 +9,15 @@ Forge is a **static site** built from HTML/CSS/JS source files in `forge-source/
 ```
 forge-source/*.html  →  build_static.py  →  build/  →  Cloudflare Pages
                                               ↑
-                                    Ai-Project/data/parts-db/*.json
-                                    (pulled via sparse-checkout if GITHUB_PAT set)
+                                    UAS-Patterns/data/parts-db/*.json
+                                    (verified private UAS-Forge release)
 ```
 
 ## Data Flow
 
-1. **Source of truth**: `DroneWuKong/Ai-Project` repo → `data/parts-db/*.json`
-2. **Build-time sync**: `build_static.py` clones Ai-Project (sparse), merges all JSON into `forge_database.json`
-3. **Fallback**: If no `GITHUB_PAT`, uses local `forge_database.json` (may be stale)
+1. **Source of truth**: `MidwestNiceUAS/UAS-Patterns` repo → `data/parts-db/*.json`
+2. **Build-time sync**: `build_static.py` verifies UAS-Forge release.json, merges all JSON into `forge_database.json`
+3. **Fallback**: Explicit offline builds use local `forge_database.json` (may be stale)
 4. **Client-side**: Pages load `forge_database.json` via `<script>` tag, filter/render in browser
 
 ## Page Routing
@@ -51,4 +51,4 @@ All pages include an inline analytics snippet that reports to the same-origin Cl
   narrowly scoped same-origin Worker routes provide runtime APIs and evidence
   capture.
 - **No framework.** Vanilla JS + CSS. No React, no build toolchain.
-- **Data lives in Ai-Project.** Forge is a read-only consumer.
+- **Data lives in UAS-Patterns.** Forge is a read-only consumer.

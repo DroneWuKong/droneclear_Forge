@@ -10,20 +10,15 @@ build=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 
 class PagesBuildTests(unittest.TestCase):
-    def test_pin_skips_branch_lookup(self):
-        with patch.dict(os.environ, {'AI_PROJECT_REF':'a'*40}, clear=True), patch.object(build.urllib.request,'urlopen') as network:
+    def test_pin_matches_checkout(self):
+        with patch.dict(os.environ, {'UAS_RELEASE_DIR':'here','UAS_RELEASE_REF':'a'*40},clear=True), patch.object(build.subprocess,'check_output',return_value='a'*40) as git:
             self.assertEqual(build.resolve_ref(),'a'*40)
-            network.assert_not_called()
+            git.assert_called_once()
 
-    def test_invalid_pin_and_missing_credentials_fail_closed(self):
-        for env in ({'AI_PROJECT_REF':'main'}, {}):
-            with patch.dict(os.environ,env,clear=True),self.assertRaises(ValueError):
+    def test_invalid_pin_and_missing_checkout_fail_closed(self):
+        for env in ({'UAS_RELEASE_DIR':'here','UAS_RELEASE_REF':'main'}, {'UAS_RELEASE_DIR':'here','UAS_RELEASE_REF':'b'*40}, {}):
+            with patch.dict(os.environ,env,clear=True),patch.object(build.subprocess,'check_output',return_value='a'*40), self.assertRaises(ValueError):
                 build.resolve_ref()
-
-    def test_branch_is_resolved_once(self):
-        with patch.dict(os.environ,{'GITHUB_PAT':'test-only'},clear=True),patch.object(build.urllib.request,'urlopen',return_value=io.BytesIO(b'{"sha":"' + b'b'*40 + b'"}')) as network:
-            self.assertEqual(build.resolve_ref(),'b'*40)
-            network.assert_called_once()
 
     def test_production_build_includes_fail_closed_private_export(self):
         ref = 'c' * 40

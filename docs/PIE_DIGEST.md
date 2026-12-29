@@ -12,7 +12,7 @@ to opt-in subscribers. It's built on the flag-state ledger (`pie_delta`) and is
   double-opt-in).
 - **Content** is built at send time from KV (`pie_delta`, `pie_brief`, `flags`)
   — the same data the live board shows.
-- **Trigger**: the daily `pie-daily` workflow in `DroneWuKong/Ai-Project` POSTs
+- **Trigger**: the daily `pie-daily` workflow in `MidwestNiceUAS/UAS-Patterns` POSTs
   `/api/digest/send` after it syncs fresh data to KV (reuses the existing daily
   cadence — no separate cron). Sundays also fire the `weekly` cadence.
 
@@ -30,7 +30,7 @@ to opt-in subscribers. It's built on the flag-state ledger (`pie_delta`) and is
    - `DIGEST_FROM` — verified sender, e.g. `PIE <brief@uas-patterns.com>`
    - `DIGEST_ADMIN_KEY` — shared secret gating `POST /api/digest/send`
    - `DIGEST_BASE_URL` *(optional)* — defaults to `https://uas-patterns.com`
-4. **In `DroneWuKong/Ai-Project`**, set repo secrets so `pie-daily.yml` can
+4. **In `MidwestNiceUAS/UAS-Patterns`**, set repo secrets so `pie-daily.yml` can
    trigger sends:
    - `DIGEST_SEND_URL` = `https://uas-patterns.com/api/digest/send`
    - `DIGEST_ADMIN_KEY` = same value as above
@@ -73,6 +73,6 @@ Test it:
 curl -X POST "https://uas-patterns.com/api/digest/notify?force=1" \
   -H "X-Digest-Key: $DIGEST_ADMIN_KEY"
 ```
-The daily trigger is already wired in `Ai-Project/.github/workflows/pie-daily.yml`
+The daily trigger is already wired in `UAS-Patterns/.github/workflows/pie-daily.yml`
 (reuses `DIGEST_SEND_URL` + `DIGEST_ADMIN_KEY`), so once a webhook URL is set the
 alerts start flowing on the next pipeline run.

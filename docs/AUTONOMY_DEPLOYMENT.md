@@ -39,7 +39,7 @@ Configure these production secrets:
 - `OPENAI_WEBHOOK_SECRET` — signing secret for the production webhook
 - `PATTERNS_REVIEW_TOKEN` — cryptographically generated reviewer credential
 
-Configure the Ai-Project GitHub Actions repository with:
+Configure the UAS-Patterns GitHub Actions repository with:
 
 - secret `PATTERNS_AUTONOMY_REVIEW_TOKEN` — identical to the Cloudflare
   `PATTERNS_REVIEW_TOKEN`

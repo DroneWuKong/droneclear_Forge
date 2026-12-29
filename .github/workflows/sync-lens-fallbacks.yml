@@ -39,7 +39,7 @@ jobs:
   sync:
     needs: tests
     if: github.event_name != 'pull_request'
-    name: Copy fresh Ai-Project lens artifacts
+    name: Copy fresh UAS-Forge lens artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -47,42 +47,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Check out generated lens data
+      - name: Check out private Forge release
         uses: actions/checkout@v4
         with:
-          repository: DroneWuKong/Ai-Project
-          token: ${{ secrets.MINER_PAT }}
-          ref: automation/patterns-data
-          path: _aiproj
-          sparse-checkout: |
-            data/sanctions_evasion_graph.json
-            data/adversary_bom.json
-            data/component_mirroring_index.json
-            data/actor_fingerprints.json
-            data/article_event_clusters.json
-            data/ttp_counter_gap.json
-            data/threat_scores.json
-            data/intel-db/articles.json
-          sparse-checkout-cone-mode: false
+          repository: MidwestNiceUAS/UAS-Forge
+          ref: main
+          path: _release
+          ssh-key: ${{ secrets.UAS_RELEASE_READER }}
+          persist-credentials: false
           fetch-depth: 60
 
-      - name: Check out source validator
-        uses: actions/checkout@v4
-        with:
-          repository: DroneWuKong/Ai-Project
-          token: ${{ secrets.MINER_PAT }}
-          ref: main
-          path: _aiproj_validator
-          sparse-checkout: |
-            scripts/validate_intel_lens_outputs.py
-          sparse-checkout-cone-mode: false
-          fetch-depth: 1
-
       - name: Record immutable input revisions
-        run: |
-          set -euo pipefail
-          echo "Lens data commit: $(git -C _aiproj rev-parse HEAD)"
-          echo "Validator source commit: $(git -C _aiproj_validator rev-parse HEAD)"
+        run: git -C _release rev-parse HEAD
 
       - uses: actions/setup-python@v5
         with:
@@ -91,8 +67,8 @@ jobs:
       - name: Validate source artifacts
         run: |
           python tools/select_lens_snapshot.py \
-            --repo _aiproj \
-            --validator _aiproj_validator/scripts/validate_intel_lens_outputs.py \
+            --repo _release \
+            --validator _release/scripts/validate_intel_lens_outputs.py \
             --output "$RUNNER_TEMP/validated-lens" \
             --receipt forge-source/lens_snapshot_selection.json
 
@@ -109,6 +85,56 @@ jobs:
             threat_scores; do
             cp "$RUNNER_TEMP/validated-lens/${name}.json" "forge-source/${name}.json"
           done
+
+      - name: Update previously published catalog fallbacks only
+        run: |
+          set -euo pipefail
+          cp "_release/data/analytic_judgments.json" "forge-source/analytic_judgments.json"
+          git add -- "forge-source/analytic_judgments.json"
+          cp "_release/data/calibration_scores.json" "forge-source/calibration_scores.json"
+          git add -- "forge-source/calibration_scores.json"
+          cp "_release/data/code_evolution_review_queue.json" "forge-source/code_evolution_review_queue.json"
+          git add -- "forge-source/code_evolution_review_queue.json"
+          cp "_release/data/data_quality_score.json" "forge-source/data_quality_score.json"
+          git add -- "forge-source/data_quality_score.json"
+          cp "_release/data/dataset_catalog.json" "forge-source/dataset_catalog.json"
+          git add -- "forge-source/dataset_catalog.json"
+          cp "_release/data/ensemble_weights.json" "forge-source/ensemble_weights.json"
+          git add -- "forge-source/ensemble_weights.json"
+          cp "_release/data/entity_graph.json" "forge-source/entity_graph.json"
+          git add -- "forge-source/entity_graph.json"
+          cp "_release/data/forecast_review_queue.json" "forge-source/forecast_review_queue.json"
+          git add -- "forge-source/forecast_review_queue.json"
+          cp "_release/data/forge_intel.json" "forge-source/forge_intel.json"
+          git add -- "forge-source/forge_intel.json"
+          cp "_release/data/intelligence_advisories.json" "forge-source/intelligence_advisories.json"
+          git add -- "forge-source/intelligence_advisories.json"
+          cp "_release/data/intel-db/miner_health.json" "forge-source/miner_health.json"
+          git add -- "forge-source/miner_health.json"
+          cp "_release/data/pie_brief.json" "forge-source/pie_brief.json"
+          git add -- "forge-source/pie_brief.json"
+          cp "_release/data/pie_brief_history.json" "forge-source/pie_brief_history.json"
+          git add -- "forge-source/pie_brief_history.json"
+          cp "_release/data/pie_delta.json" "forge-source/pie_delta.json"
+          git add -- "forge-source/pie_delta.json"
+          cp "_release/data/flags.json" "forge-source/pie_flags.json"
+          git add -- "forge-source/pie_flags.json"
+          cp "_release/data/pie_trends.json" "forge-source/pie_trends.json"
+          git add -- "forge-source/pie_trends.json"
+          cp "_release/data/pie_weekly.json" "forge-source/pie_weekly.json"
+          git add -- "forge-source/pie_weekly.json"
+          cp "_release/data/prediction_outcomes.json" "forge-source/prediction_outcomes.json"
+          git add -- "forge-source/prediction_outcomes.json"
+          cp "_release/data/prediction_outcomes.metadata.json" "forge-source/prediction_outcomes.metadata.json"
+          git add -- "forge-source/prediction_outcomes.metadata.json"
+          cp "_release/data/predictions.json" "forge-source/predictions.json"
+          git add -- "forge-source/predictions.json"
+          cp "_release/data/predictions.metadata.json" "forge-source/predictions.metadata.json"
+          git add -- "forge-source/predictions.metadata.json"
+          cp "_release/data/procurement/solicitations.json" "forge-source/solicitations.json"
+          git add -- "forge-source/solicitations.json"
+          cp "_release/data/source_coverage_matrix.json" "forge-source/source_coverage_matrix.json"
+          git add -- "forge-source/source_coverage_matrix.json"
 
       - name: Preserve rejected snapshot diagnostics
         if: failure()
@@ -138,7 +164,7 @@ jobs:
             forge-source/threat_scores.json
 
           if git diff --staged --quiet; then
-            echo "Static lens fallbacks already match Ai-Project"
+            echo "Static lens fallbacks already match UAS-Forge"
             exit 0
           fi
 

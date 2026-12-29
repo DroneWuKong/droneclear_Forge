@@ -3,7 +3,7 @@
 Forge Static Site Builder
 
 Builds static HTML pages for Netlify deployment from source files.
-- Clones drone-integration-handbook repo for canonical parts-db data
+- Verifies the private Forge snapshot of canonical parts data
 - Assembles forge_database.json from handbook JSON files + local industry data
 - Strips {% load static %} and {% static 'file' %} template tags
 - Injects forge-static-adapter.js before any app scripts
@@ -19,7 +19,6 @@ import sys
 import hashlib
 import argparse
 import tempfile
-import base64
 import zipfile
 import gzip
 from datetime import datetime, timezone
@@ -147,7 +146,7 @@ PAGES = {
     'uas-hub.html': 'hub/index.html',       # /hub/ — UAS- landing page, all 5 domains
     'gallery.html': 'gallery/index.html',
     'entity-graph.html': 'entity-graph/index.html',
-    # Patterns Hub lens pages — fed by data/*.json synced from Ai-Project pie-daily.yml
+    # Patterns Hub lens pages — fed by data/*.json synced from UAS-Forge pie-daily.yml
     'adversary-bom.html': 'adversary-bom/index.html',
     'mirroring.html': 'mirroring/index.html',
     'actors.html': 'actors/index.html',
@@ -203,7 +202,7 @@ GENERATED_ROUTES = {
 # Static assets to copy (JS, CSS, JSON, images)
 STATIC_EXTENSIONS = {'.js', '.mjs', '.css', '.json', '.xml', '.txt', '.png', '.jpg', '.svg', '.ico', '.gif', '.webp'}
 
-# Only these reviewed artifacts leave the private Ai-Project checkout during a
+# Only these reviewed artifacts leave the private UAS-Forge checkout during a
 # gated Forge build. Hashes bind the descriptions below to exact bytes and make
 # the export fail closed if an upstream artifact changes unexpectedly.
 PRIVATE_MODEL_BUNDLES = (
@@ -219,8 +218,8 @@ PRIVATE_MODEL_BUNDLES = (
         'share_note': 'Authorized internal use. Exact upstream license evidence is not pinned, so do not publish as an open public download.',
         'package': 'ssd-mobilenet-apb-runtime.zip',
         'files': (
-            {'path': 'apb/detector/assets/models/ssd_mobilenet_v2_coco_quant_postprocess.tflite', 'bytes': 6220797, 'sha256': '42fb3d70ffb7bb37dd518f730f7be784b831c2078f30c497d0019cc2e987fa26', 'role': 'TFLite detector'},
-            {'path': 'apb/detector/assets/models/ssd_mobilenet_labels.txt', 'bytes': 660, 'sha256': 'ef13ecf0059e44b57d63f17544d9674083d464c5742b41af3d9596f9661fa861', 'role': 'Required COCO labels'},
+            {'path': 'release-models/ssd_mobilenet_v2_coco_quant_postprocess.tflite', 'bytes': 6220797, 'sha256': '42fb3d70ffb7bb37dd518f730f7be784b831c2078f30c497d0019cc2e987fa26', 'role': 'TFLite detector'},
+            {'path': 'release-models/ssd_mobilenet_labels.txt', 'bytes': 660, 'sha256': 'ef13ecf0059e44b57d63f17544d9674083d464c5742b41af3d9596f9661fa861', 'role': 'Required COCO labels'},
         ),
     },
     {
@@ -235,8 +234,8 @@ PRIVATE_MODEL_BUNDLES = (
         'share_note': 'Authorized engineering evaluation only; not a field-qualified or flight-qualified release.',
         'package': 'cuas-v3-apb-bench.zip',
         'files': (
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640-int8.tflite', 'bytes': 1935088, 'sha256': '21621a99da2fdfe531f3bc78c9333b0dbae455982aca211702f51f24ff07b56d', 'role': 'INT8 TFLite detector'},
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640-labels.txt', 'bytes': 31, 'sha256': 'b4b42d0d574286bbac6f42bcac7e5bd1c412cb758d8fd4172fef9eeadd66a7ef', 'role': 'Required class labels'},
+            {'path': 'release-models/cuas-v3-yolov5n-640-int8.tflite', 'bytes': 1935088, 'sha256': '21621a99da2fdfe531f3bc78c9333b0dbae455982aca211702f51f24ff07b56d', 'role': 'INT8 TFLite detector'},
+            {'path': 'release-models/cuas-v3-yolov5n-640-labels.txt', 'bytes': 31, 'sha256': 'b4b42d0d574286bbac6f42bcac7e5bd1c412cb758d8fd4172fef9eeadd66a7ef', 'role': 'Required class labels'},
         ),
     },
     {
@@ -251,8 +250,8 @@ PRIVATE_MODEL_BUNDLES = (
         'share_note': 'Authorized developers only; preserve the SHA256 and the accompanying model card when transferring.',
         'package': 'cuas-v3-developer-sources.zip',
         'files': (
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640.onnx', 'bytes': 7101832, 'sha256': '22004543bfff25445fa8aa12477fec6674332faba63893f666aa7972005faa9e', 'role': 'ONNX exchange graph'},
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640-best.pt', 'bytes': 3907048, 'sha256': '2e68ef4410c055cdba6b5246da3739436163e1a481ef4f939c5339244989381e', 'role': 'PyTorch training checkpoint'},
+            {'path': 'release-models/cuas-v3-yolov5n-640.onnx', 'bytes': 7101832, 'sha256': '22004543bfff25445fa8aa12477fec6674332faba63893f666aa7972005faa9e', 'role': 'ONNX exchange graph'},
+            {'path': 'release-models/cuas-v3-yolov5n-640-best.pt', 'bytes': 3907048, 'sha256': '2e68ef4410c055cdba6b5246da3739436163e1a481ef4f939c5339244989381e', 'role': 'PyTorch training checkpoint'},
         ),
     },
 )
@@ -266,7 +265,7 @@ PRIVATE_DOCTRINE_DATA = {
     'use_with': 'services/pipeline/doctrine/retrieve.py plus 1,536-dimension query embeddings from the matching embedding family.',
     'install': 'Server or research workstation only. Do not copy this pair into the APB detector model directory.',
     'portability': 'Low across embedding families: every query and indexed row must use the same 1,536-dimension embedding contract.',
-    'share_note': 'Source links require Ai-Project repository access. The files remain at source because they exceed the dashboard static-asset policy.',
+    'share_note': 'Source links require UAS-Patterns repository access. The files remain at source because they exceed the dashboard static-asset policy.',
     'files': (
         {'path': 'data/doctrine/index.npy', 'bytes': 113578112, 'sha256': 'a60f142bc5b8c90a2bc82f840b41d34ff4c4f36a721045766c0942f5f5f7b5ea', 'role': '18,486 × 1,536 float32 vector matrix'},
         {'path': 'data/doctrine/index_meta.json', 'bytes': 39167071, 'sha256': 'b999701be6f1704afff6be3880e5b01a124ad7f357e66d657aab81a1367c1dca', 'role': 'Row-aligned source and chunk metadata'},
@@ -304,11 +303,11 @@ PUBLIC_MODEL_RELEASES = (
         'provenance_status': 'The retained training record is documented, but complete public redistribution clearance for every training-data source has not been established. Training data is not included.',
         'package': 'cuas-v3-yolov5n-640-developer-preview.zip',
         'files': (
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640.onnx', 'bytes': 7101832, 'sha256': '22004543bfff25445fa8aa12477fec6674332faba63893f666aa7972005faa9e', 'role': 'Recommended framework-neutral inference graph', 'format': 'ONNX', 'normalize_lf': False},
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640-best.pt', 'bytes': 3907048, 'sha256': '2e68ef4410c055cdba6b5246da3739436163e1a481ef4f939c5339244989381e', 'role': 'PyTorch/YOLOv5 training checkpoint; load only in a trusted Python environment', 'format': 'PyTorch', 'normalize_lf': False},
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640-int8.tflite', 'bytes': 1935088, 'sha256': '21621a99da2fdfe531f3bc78c9333b0dbae455982aca211702f51f24ff07b56d', 'role': 'Quantized edge inference graph', 'format': 'TFLite INT8', 'normalize_lf': False},
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640-labels.txt', 'bytes': 31, 'sha256': 'b4b42d0d574286bbac6f42bcac7e5bd1c412cb758d8fd4172fef9eeadd66a7ef', 'role': 'Required class order: drone, bird, airplane, helicopter', 'format': 'Labels', 'normalize_lf': True},
-            {'path': 'apb/detector/assets/models/cuas-v3-yolov5n-640.md', 'bytes': 4273, 'sha256': '1d18765bc84abf03354e971a2d252f9dc5eae4d00bc53a8f4ffd19090ce55e33', 'role': 'Model card: training, metrics, runtime contract, and open validation gates', 'format': 'Documentation', 'normalize_lf': True},
+            {'path': 'release-models/cuas-v3-yolov5n-640.onnx', 'bytes': 7101832, 'sha256': '22004543bfff25445fa8aa12477fec6674332faba63893f666aa7972005faa9e', 'role': 'Recommended framework-neutral inference graph', 'format': 'ONNX', 'normalize_lf': False},
+            {'path': 'release-models/cuas-v3-yolov5n-640-best.pt', 'bytes': 3907048, 'sha256': '2e68ef4410c055cdba6b5246da3739436163e1a481ef4f939c5339244989381e', 'role': 'PyTorch/YOLOv5 training checkpoint; load only in a trusted Python environment', 'format': 'PyTorch', 'normalize_lf': False},
+            {'path': 'release-models/cuas-v3-yolov5n-640-int8.tflite', 'bytes': 1935088, 'sha256': '21621a99da2fdfe531f3bc78c9333b0dbae455982aca211702f51f24ff07b56d', 'role': 'Quantized edge inference graph', 'format': 'TFLite INT8', 'normalize_lf': False},
+            {'path': 'release-models/cuas-v3-yolov5n-640-labels.txt', 'bytes': 31, 'sha256': 'b4b42d0d574286bbac6f42bcac7e5bd1c412cb758d8fd4172fef9eeadd66a7ef', 'role': 'Required class order: drone, bird, airplane, helicopter', 'format': 'Labels', 'normalize_lf': True},
+            {'path': 'release-models/cuas-v3-yolov5n-640.md', 'bytes': 4273, 'sha256': '1d18765bc84abf03354e971a2d252f9dc5eae4d00bc53a8f4ffd19090ce55e33', 'role': 'Model card: training, metrics, runtime contract, and open validation gates', 'format': 'Documentation', 'normalize_lf': True},
         ),
     },
 )
@@ -343,7 +342,7 @@ GATED_FROM_BUILD = {
 }
 
 # Cloudflare Pages rejects any individual asset larger than 25 MiB.  The
-# upstream article corpus keeps the complete scraped body in Ai-Project; the
+# upstream article corpus keeps the complete scraped body in UAS-Forge; the
 # deployed fallback only needs enough body text for search/detail context.
 DEPLOYED_ARTICLE_BODY_CHARS = 2000
 PAGES_JSON_MAX_DECODED_BYTES = 64 * 1024 * 1024
@@ -2055,7 +2054,6 @@ def generate_404_page():
 '''
 
 
-DATA_REPO = 'https://github.com/DroneWuKong/Ai-Project.git'
 DATA_CLONE_DIR = '_data_source'
 from tools.public_inputs import PUBLIC_INPUTS, sync_public_inputs, public_artifact_hashes, selected_public_hashes
 
@@ -2072,69 +2070,43 @@ COMPONENT_CATEGORIES = [
 
 
 def sync_handbook_data(data_ref=None):
-    """Clone the Ai-Project repo and assemble forge_database.json from its parts-db."""
-    print("Ã¢ÂÂ" * 50)
-    print("  Syncing data from Ai-Project...")
-    print("Ã¢ÂÂ" * 50)
-
-    # Clean previous clone
-    if os.path.exists(DATA_CLONE_DIR):
-        shutil.rmtree(DATA_CLONE_DIR)
-
-    if not data_ref or not re.fullmatch(r'[0-9a-fA-F]{40}', data_ref):
-        raise ValueError('Online builds require an immutable 40-character --data-ref')
-    clone_url = DATA_REPO
-    # The site publishes the doctrine index's provenance, never its vector bytes.
-    git_env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1'}
-    pat = git_env.get('GITHUB_PAT', '')
-    if pat:
-        auth = base64.b64encode(('x-access-token:' + pat).encode()).decode()
-        git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/.extraheader', GIT_CONFIG_VALUE_0='Authorization: Basic ' + auth)
-    # Shallow sparse clone — just data/parts-db
-    result = subprocess.run(
-        ['git', 'clone', '--depth', '1', '--filter=blob:none', '--sparse', clone_url, DATA_CLONE_DIR],
-        capture_output=True, text=True, env=git_env, timeout=180
-    )
-    if result.returncode != 0:
-        print(f"  WARNING: Could not clone data repo: {result.stderr.strip()}")
-        print("  Falling back to local forge_database.json")
-        return False
-
-    subprocess.run(['git','-C',DATA_CLONE_DIR,'fetch','--depth','1','origin',data_ref], check=True, capture_output=True, env=git_env, timeout=180)
-    subprocess.run(['git','-C',DATA_CLONE_DIR,'checkout','--detach',data_ref], check=True, capture_output=True, env=git_env, timeout=180)
-    subprocess.run(
-        ['git', '-C', DATA_CLONE_DIR, 'sparse-checkout', 'set', '--no-cone',
-         '/data/parts-db/', '/docs/database/',
-         '/scripts/validate_forge_database.py', '/data/forge_database.schema.json',
-         *('/data/' + name for name in PUBLIC_INPUTS)],
-        check=True, capture_output=True, text=True, env=git_env, timeout=180
-    )
-
+    """Materialize one immutable Forge snapshot for both sides of the build."""
+    if not re.fullmatch(r'[0-9a-f]{40}', data_ref or ''):
+        raise ValueError('Expected an immutable Forge revision')
+    root = Path(DATA_CLONE_DIR)
+    root.mkdir()
+    # Read the committed tree only. Local edits and untracked files cannot enter the build.
+    import tarfile
+    with tempfile.TemporaryFile() as archive:
+        subprocess.run(['git', '-C', os.environ['UAS_RELEASE_DIR'], 'archive', data_ref],
+                       stdout=archive, check=True)
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as bundle:
+            if any(not (member.isfile() or member.isdir()) for member in bundle):
+                raise ValueError('Unexpected link in Forge release')
+            bundle.extractall(root, filter='data')
+    release = json.loads((root/'release.json').read_text())
+    if release['schema_version'] != 1 or not re.fullmatch('[a-f0-9]{40}',release['patterns_revision']):
+        raise ValueError('Invalid Forge release provenance')
+    actual = {str(f.relative_to(root)): _sha256_file(f) for f in root.rglob('*')
+              if f.is_file() and f.relative_to(root).as_posix() not in ('README.md','release.json')}
+    if actual != release['files']:
+        raise ValueError('Forge snapshot differs from its input manifest')
     parts_dir = os.path.join(DATA_CLONE_DIR, 'data', 'parts-db')
-    sync_public_inputs(Path(DATA_CLONE_DIR)/'data', SRC_DIR, data_ref, verified_revision=True)
+    sync_public_inputs(root/'data', SRC_DIR, data_ref, verified_revision=True)
+    for extra in ('pie_weekly','intelligence_advisories','code_evolution_review_queue','ensemble_weights'):
+        shutil.copyfile(root/'data'/f'{extra}.json', Path(SRC_DIR)/f'{extra}.json')
     if not os.path.isdir(parts_dir):
         print(f"  WARNING: {parts_dir} not found after clone")
         print("  Falling back to local forge_database.json")
         return False
 
-    # Pull the structural validator from the cloned Ai-Project — canonical
-    # source, no file duplication. Falls back to a no-op if the script isn't
-    # present (e.g. older Ai-Project commits before f396656). The validator
-    # is stdlib-only so no pip install needed at Netlify build time.
-    _forge_validator = None
+    # The same release includes the tested validator from Patterns main.
+    import importlib.util as _ilu
     _validator_src = os.path.join(DATA_CLONE_DIR, 'scripts', 'validate_forge_database.py')
-    if os.path.isfile(_validator_src):
-        try:
-            import importlib.util as _ilu
-            _spec = _ilu.spec_from_file_location('forge_db_validator', _validator_src)
-            _forge_validator = _ilu.module_from_spec(_spec)
-            _spec.loader.exec_module(_forge_validator)
-            print(f"  validator: loaded {_validator_src}")
-        except Exception as _e:
-            print(f"  WARNING: validator import failed: {_e}")
-            _forge_validator = None
-    else:
-        print("  WARNING: validate_forge_database.py not in clone — skipping pre/post validation")
+    _spec = _ilu.spec_from_file_location('forge_db_validator', _validator_src)
+    _forge_validator = _ilu.module_from_spec(_spec)
+    _spec.loader.exec_module(_forge_validator)
 
     # Load existing forge_database.json for industry data (stays local)
     local_db_path = os.path.join(SRC_DIR, 'forge_database.json')
@@ -2156,7 +2128,7 @@ def sync_handbook_data(data_ref=None):
     # Sync EVERY component category present in parts-db — never a hardcoded
     # allowlist. The previous static COMPONENT_CATEGORIES list (25 categories)
     # silently froze the site's coverage while parts-db — and the canonical
-    # forge-data mirror built from it by Ai-Project/scripts/merge-forge-data.py —
+    # forge-data mirror built from it by UAS-Forge/scripts/merge-forge-data.py —
     # carried far more. That under-reported the catalog (the site showed
     # 4,093 parts / 34 categories against the canonical 4,210 / 43) and let the
     # two surfaces drift apart. Discover categories dynamically so the site and
@@ -2314,7 +2286,7 @@ def sync_handbook_data(data_ref=None):
             return False
 
     # Assembly time and pinned parts input do not pretend every reference row is new.
-    forge_db.setdefault('meta', {})['parts_input_revision'] = data_ref
+    forge_db.setdefault('meta', {})['parts_input_revision'] = release['patterns_revision']
     forge_db['meta']['assembly_source'] = 'Pinned upstream parts plus retained local reference records'
     forge_db['meta']['assembly_at'] = datetime.now(timezone.utc).isoformat()
     forge_db['meta']['base_reference_updated_at'] = forge_db['meta'].pop('last_updated', None)
@@ -2359,7 +2331,6 @@ def sync_handbook_data(data_ref=None):
             print(f"  {pf}: not found (appears after first PIE+LLM run)")
 
     # Cleanup
-    shutil.rmtree(DATA_CLONE_DIR, ignore_errors=True)
     print("  Data sync complete.\n")
     return True
 
@@ -2392,7 +2363,7 @@ def export_public_model_library(repo_root, data_ref, public_out=None):
 
     catalog = {
         'schema_version': 1,
-        'upstream_repository': 'DroneWuKong/Ai-Project',
+        'upstream_repository': 'MidwestNiceUAS/UAS-Forge',
         'upstream_ref': data_ref.lower(),
         'access': 'Public developer preview; links may be shared',
         'license': 'No public reuse, redistribution, sublicensing, or commercial-use license is granted. Contact jeremiah@midwestniceuas.com for permission.',
@@ -2463,7 +2434,7 @@ def export_private_model_library(repo_root, data_ref, private_out=None):
 
     catalog = {
         'schema_version': 1,
-        'upstream_repository': 'DroneWuKong/Ai-Project',
+        'upstream_repository': 'MidwestNiceUAS/UAS-Forge',
         'upstream_ref': data_ref.lower(),
         'access': 'Cloudflare Access gated; copied links do not bypass authentication',
         'bundles': [],
@@ -2493,7 +2464,7 @@ def export_private_model_library(repo_root, data_ref, private_out=None):
                 **spec,
                 'name': filename,
                 'download_url': f'/private/models/files/{filename}',
-                'source_url': f'https://github.com/DroneWuKong/Ai-Project/blob/{data_ref}/{spec["path"]}',
+                'source_url': f'https://github.com/MidwestNiceUAS/UAS-Forge/blob/{data_ref}/{spec["path"]}',
             })
             source_pairs.append((filename, source))
 
@@ -2513,12 +2484,14 @@ def export_private_model_library(repo_root, data_ref, private_out=None):
         }
         catalog['bundles'].append(exported)
 
+    manifest = Path(repo_root) / 'release.json'
+    source_ref = json.loads(manifest.read_text())['patterns_revision'] if manifest.exists() else data_ref
     doctrine = {key: value for key, value in PRIVATE_DOCTRINE_DATA.items() if key != 'files'}
     doctrine['files'] = [
         {
             **spec,
             'name': Path(spec['path']).name,
-            'source_url': f'https://github.com/DroneWuKong/Ai-Project/blob/{data_ref}/{spec["path"]}',
+            'source_url': f'https://github.com/MidwestNiceUAS/UAS-Patterns/blob/{source_ref}/{spec["path"]}',
         }
         for spec in PRIVATE_DOCTRINE_DATA['files']
     ]
@@ -2530,22 +2503,8 @@ def export_private_model_library(repo_root, data_ref, private_out=None):
 
 
 def sync_private_dossiers():
-    """Export only the explicitly pinned private checkout, even on local builds."""
-    pat = os.environ.get('GITHUB_PAT', '')
-    if not pat:
-        return False
-    ref = os.environ.get('PATTERNS_PINNED_DATA_REF', '')
-    if not re.fullmatch(r'[0-9a-fA-F]{40}', ref):
-        raise ValueError('Private export requires --data-ref')
-    # This fresh checkout also sees data/doctrine/index.npy. Leave it as a pointer.
-    git_env = {**os.environ, 'GIT_LFS_SKIP_SMUDGE': '1'}
-    auth = base64.b64encode(('x-access-token:' + pat).encode()).decode()
-    git_env.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='http.https://github.com/.extraheader',
-                   GIT_CONFIG_VALUE_0='Authorization: Basic ' + auth)
-    with tempfile.TemporaryDirectory(prefix='aiproj_') as tmp_clone:
-        subprocess.run(['git','clone','--no-checkout',DATA_REPO,tmp_clone], check=True, capture_output=True, env=git_env, timeout=180)
-        subprocess.run(['git','-C',tmp_clone,'checkout','--detach',ref], check=True, capture_output=True, env=git_env, timeout=180)
-        return export_private_dossiers(tmp_clone, ref)
+    """Reuse the verified snapshot that supplied the public build."""
+    return export_private_dossiers(DATA_CLONE_DIR, os.environ['PATTERNS_PINNED_DATA_REF'])
 
 
 def export_private_dossiers(repo_root, data_ref):
@@ -2637,7 +2596,7 @@ def export_private_dossiers(repo_root, data_ref):
     evidence = write_evidence(repo_root, data_ref, evidence_path, graphify_path)
     print(f"    Private relationships: {evidence['summary']}")
 
-    # Pull the genuinely-private Ai-Project datasets (never on public /api/data)
+    # Pull the genuinely-private UAS-Forge datasets (never on public /api/data)
     # into build/private/data/ for the gated Intel Data browser. Each entry:
     #   (source path under the repo, output filename, label, one-line description)
     PRIVATE_DATASETS = [
@@ -2726,7 +2685,7 @@ def export_private_dossiers(repo_root, data_ref):
     # implying that every copied file was freshly researched today.
     ddg2_src = os.path.join(repo_root, 'data', 'ddg2.json')
     if not os.path.isfile(ddg2_src):
-        raise FileNotFoundError('Ai-Project data/ddg2.json is required for the private release')
+        raise FileNotFoundError('UAS-Forge data/ddg2.json is required for the private release')
     with open(ddg2_src, encoding='utf-8') as handle:
         ddg2 = json.load(handle)
     results = ddg2.get('official_results', {})
@@ -2786,7 +2745,7 @@ def export_private_dossiers(repo_root, data_ref):
         'release_status': 'official_results_published',
         'published': results.get('published') or results.get('published_at') or ddg2.get('as_of'),
         'official_source': results.get('source_url') or results.get('source') or 'https://drone-dominance.io/leaderboard.html',
-        'upstream_repository': 'DroneWuKong/Ai-Project',
+        'upstream_repository': 'MidwestNiceUAS/UAS-Forge',
         'upstream_ref': data_ref,
         'placements': len(result_rows),
         'unique_companies': len({r['company'] for r in result_rows}),
@@ -2867,7 +2826,7 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
     version_script_dependencies()
 
     # Explicitly copy intel fallbacks to build root (served at /pie_flags.json etc.).
-    # The article fallback is a deployment-safe projection; Ai-Project remains
+    # The article fallback is a deployment-safe projection; UAS-Forge remains
     # the source of truth for complete scraped bodies.
     ROOT_INTEL_FILES = ['flags.json', 'forecast_review_queue.json', 'code_evolution_review_queue.json',
                         'analytic_judgments.json', 'publication_inputs.json',
@@ -3073,7 +3032,7 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
             shutil.copy2(src_cf, dst_cf)
             print(f"  ✓ Copied {cf_file} to build/")
 
-    # ── PRIVATE gated dossiers (pulled from Ai-Project; served behind Access) ──
+    # ── PRIVATE gated dossiers (pulled from UAS-Forge; served behind Access) ──
     try:
         if include_private:
             if not sync_private_dossiers():
@@ -3088,7 +3047,7 @@ def main():
     global SRC_DIR, BUILD_DIR, DATA_CLONE_DIR
     parser = argparse.ArgumentParser(description='Build from explicit inputs without modifying source data')
     parser.add_argument('--offline', action='store_true', help='Use local public inputs; no network or private export')
-    parser.add_argument('--data-ref', default=os.environ.get('AI_PROJECT_REF'), help='Exact 40-character upstream commit')
+    parser.add_argument('--data-ref', default=os.environ.get('UAS_RELEASE_REF'), help='Exact 40-character upstream commit')
     parser.add_argument('--data-dir', help='Explicit directory for public PIE inputs')
     parser.add_argument('--output', default='build')
     parser.add_argument('--include-private', action='store_true')

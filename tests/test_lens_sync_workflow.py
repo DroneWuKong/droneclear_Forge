@@ -1,4 +1,4 @@
-"""Exercise the workflow's actual validator command against split checkouts."""
+"""Exercise the workflow's actual validator command against one pinned release."""
 import json
 from pathlib import Path
 import re
@@ -22,19 +22,11 @@ def step(name):
 
 
 class LensSyncWorkflowTests(unittest.TestCase):
-    def test_artifact_and_validator_checkouts_have_separate_explicit_authorities(self):
-        data = step('Check out generated lens data')
-        source = step('Check out source validator')
-        self.assertRegex(data, r'(?m)^          ref: automation/patterns-data$')
-        self.assertRegex(data, r'(?m)^          path: _aiproj$')
-        self.assertNotIn('scripts/validate_intel_lens_outputs.py', data)
-        self.assertRegex(source, r'(?m)^          ref: main$')
-        self.assertRegex(source, r'(?m)^          path: _aiproj_validator$')
-        self.assertIn('scripts/validate_intel_lens_outputs.py', source)
-        self.assertNotIn('data/', source)
-        revisions = step('Record immutable input revisions')
-        self.assertIn('git -C _aiproj rev-parse HEAD', revisions)
-        self.assertIn('git -C _aiproj_validator rev-parse HEAD', revisions)
+    def test_scoped_immutable_checkout(self):
+        checkout = step('Check out private Forge release')
+        for value in ('repository: MidwestNiceUAS/UAS-Forge','path: _release','secrets.UAS_RELEASE_READER','persist-credentials: false'):
+            self.assertIn(value,checkout)
+        self.assertIn('git -C _release rev-parse HEAD',step('Record immutable input revisions'))
 
     def run_validation(self, valid):
         command = textwrap.dedent(step('Validate source artifacts').split('run: |\n', 1)[1]).replace('\\\n', '')
@@ -43,21 +35,19 @@ class LensSyncWorkflowTests(unittest.TestCase):
         argv[0] = sys.executable
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for folder in ('_aiproj/data', '_aiproj/scripts', '_aiproj_validator/scripts', '_aiproj_validator/data'):
+            for folder in ('_release/data', '_release/scripts'):
                 (root/folder).mkdir(parents=True, exist_ok=True)
             (root/'tools').mkdir()
             shutil.copy2(WORKFLOW.parents[2]/'tools/select_lens_snapshot.py', root/'tools/select_lens_snapshot.py')
             names = ('sanctions_evasion_graph', 'adversary_bom', 'component_mirroring_index', 'actor_fingerprints', 'article_event_clusters', 'ttp_counter_gap', 'threat_scores')
             for name in names:
-                (root/'_aiproj/data'/f'{name}.json').write_text(json.dumps({'valid':valid,'revision':'generated-data'}))
-            (root/'_aiproj/data/intel-db').mkdir()
-            (root/'_aiproj/data/intel-db/articles.json').write_text('[]')
-            subprocess.run(['git','init','-q',str(root/'_aiproj')], check=True)
-            subprocess.run(['git','-C',str(root/'_aiproj'),'add','.'], check=True)
-            subprocess.run(['git','-C',str(root/'_aiproj'),'-c','user.name=Fixture','-c','user.email=fixture@local','commit','-qm','fixture'], check=True)
-            (root/'_aiproj_validator/data/fixture.json').write_text('{"valid":false,"revision":"stale-source-data"}', encoding='utf-8')
-            (root/'_aiproj/scripts/validate_intel_lens_outputs.py').write_text('raise RuntimeError("obsolete data-branch validator executed")', encoding='utf-8')
-            (root/'_aiproj_validator/scripts/validate_intel_lens_outputs.py').write_text(textwrap.dedent('''
+                (root/'_release/data'/f'{name}.json').write_text(json.dumps({'valid':valid,'revision':'generated-data'}))
+            (root/'_release/data/intel-db').mkdir()
+            (root/'_release/data/intel-db/articles.json').write_text('[]')
+            subprocess.run(['git','init','-q',str(root/'_release')], check=True)
+            subprocess.run(['git','-C',str(root/'_release'),'add','.'], check=True)
+            subprocess.run(['git','-C',str(root/'_release'),'-c','user.name=Fixture','-c','user.email=fixture@local','commit','-qm','fixture'], check=True)
+            (root/'_release/scripts/validate_intel_lens_outputs.py').write_text(textwrap.dedent('''
                 import argparse,json
                 from pathlib import Path
                 parser=argparse.ArgumentParser()

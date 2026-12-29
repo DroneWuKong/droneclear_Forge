@@ -1,14 +1,14 @@
 # EU supplier observations
 
 The supplier directory at `/suppliers/` and offer panels in Browse and Builder
-consume one hash-validated publication from Ai-Project. Supplier profiles,
+consume one hash-validated publication from UAS-Patterns. Supplier profiles,
 observations, changes, ECB reference rates, and collection health are shared with
 the Patterns research index. Public observations are separate from authenticated
 partner offers and never acquire partner verification or compliance authority.
 
 ## Publication contract
 
-Ai-Project owns `data/supply-chain/eu-suppliers/`. Six public files are allowlisted
+UAS-Patterns owns `data/supply-chain/eu-suppliers/`. Six public files are allowlisted
 by `tools/public_inputs.py`; review queues, candidate collection configuration,
 private source bodies, and historical run details are not exported by the build.
 The public routes are `/data/suppliers/{suppliers,offers,changes,fx,health,manifest}.v1.json`.
@@ -29,7 +29,7 @@ by currency instead of ordering different currencies as one price scale.
 ## Private automation
 
 All `/api/suppliers/` automation routes require the existing
-`PATTERNS_REVIEW_TOKEN` as a bearer token. The Ai-Project workflow uses its
+`PATTERNS_REVIEW_TOKEN` as a bearer token. The UAS-Patterns workflow uses its
 existing `PATTERNS_AUTONOMY_REVIEW_TOKEN` secret. Do not expose either token in
 browser code or new public feeds.
 
@@ -54,8 +54,8 @@ fallback model.
 ## Deploy, monitor, roll back
 
 Deploy the budget Worker before the Pages bundle; the existing production
-workflow now enforces that order. Then deploy the Ai-Project collector/workflow.
-Run Ai-Project's `eu-suppliers.yml` with `dry_run=true` first, then a normal run.
+workflow now enforces that order. Then deploy the UAS-Patterns collector/workflow.
+Run UAS-Patterns's `eu-suppliers.yml` with `dry_run=true` first, then a normal run.
 The collector publishes through the existing data-only helper. After final
 supplier health publication, it dispatches the existing pinned Pages deployment.
 Branch test runs cannot trigger that production deployment.

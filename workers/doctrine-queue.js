@@ -10,7 +10,7 @@
  *
  * Auth: X-Admin-Token header must equal env.DOCTRINE_ADMIN_TOKEN.
  *
- * "Approve" flips the status field. The Ai-Project intake job
+ * "Approve" flips the status field. The UAS-Patterns intake job
  * (scripts/doctrine_intake.py, daily 03:00 UTC) polls this endpoint and
  * pulls approved submissions into the local OSINT corpus tree.
  *

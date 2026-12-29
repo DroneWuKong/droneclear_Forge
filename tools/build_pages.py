@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
 """Resolve the current generated-data commit once, then build immutable inputs."""
-import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -22,25 +20,16 @@ def build_command(ref):
     ]
 
 def resolve_ref():
-    explicit = os.environ.get('AI_PROJECT_REF')
-    if explicit:
-        if not re.fullmatch(r'[a-fA-F0-9]{40}', explicit):
-            raise ValueError('AI_PROJECT_REF must be an exact commit SHA')
-        return explicit
-    token = os.environ.get('GITHUB_PAT')
-    if not token:
-        raise ValueError('Pages builds require GITHUB_PAT or an explicit AI_PROJECT_REF')
-    request = urllib.request.Request(
-        'https://api.github.com/repos/DroneWuKong/Ai-Project/commits/automation%2Fpatterns-data',
-        headers={'Authorization': f'Bearer {token}', 'Accept': 'application/vnd.github+json', 'User-Agent': 'Forge-Pages-build'},
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        ref = json.load(response).get('sha', '')
-    if not re.fullmatch(r'[a-fA-F0-9]{40}', ref):
-        raise ValueError('Generated-data ref did not resolve to an immutable commit')
+    directory = os.environ.get('UAS_RELEASE_DIR')
+    if not directory:
+        raise ValueError('Set UAS_RELEASE_DIR to a private UAS-Forge checkout')
+    os.environ['UAS_RELEASE_DIR'] = str(Path(directory).resolve())
+    ref = subprocess.check_output(['git','-C',directory,'rev-parse','HEAD'], text=True).strip()
+    if not re.fullmatch(r'[a-f0-9]{40}', ref) or os.environ.get('UAS_RELEASE_REF',ref) != ref:
+        raise ValueError('Expected the requested immutable UAS-Forge commit')
     return ref
 
 if __name__ == '__main__':
     ref = resolve_ref()
-    print(f'Building public and gated private inputs from Ai-Project commit {ref}', flush=True)
+    print(f'Building public and gated private inputs from UAS-Forge commit {ref}', flush=True)
     subprocess.run(build_command(ref), cwd=ROOT, check=True)

@@ -70,13 +70,12 @@ jobs:
 
       - name: Require production deployment credentials
         env:
-          GITHUB_PAT: ${{ secrets.GITHUB_PAT || secrets.GIT_PAT }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN || secrets.CLOUDFLAR_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           missing=0
-          for name in GITHUB_PAT CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
+          for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID; do
             if test -z "${!name}"; then
               echo "::error title=Missing deployment secret::$name is not configured"
               missing=1
@@ -84,13 +83,26 @@ jobs:
           done
           test "$missing" -eq 0
 
+      - name: Check out private Forge release
+        uses: actions/checkout@v4
+        with:
+          repository: MidwestNiceUAS/UAS-Forge
+          ref: main
+          path: _release
+          ssh-key: ${{ secrets.UAS_RELEASE_READER }}
+          persist-credentials: false
+
       - name: Build pinned public and private inputs
         env:
-          GITHUB_PAT: ${{ secrets.GITHUB_PAT || secrets.GIT_PAT }}
+          UAS_RELEASE_DIR: _release
         run: python3 tools/build_pages.py
 
       - name: Audit gated export, provenance, and current DDG results
         run: python3 tools/audit_private_release.py
+
+      - name: Remove private inputs before deployment
+        if: always()
+        run: rm -rf -- _release
 
       - uses: actions/setup-node@v4
         with:

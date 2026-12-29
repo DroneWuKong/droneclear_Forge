@@ -202,7 +202,6 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
     out = root / 'output/private'
     monkeypatch.setattr(builder, 'BUILD_DIR', str(out.parent))
     monkeypatch.setattr(builder, 'SRC_DIR', str(ROOT / 'forge-source'))
-    monkeypatch.setenv('GITHUB_PAT', 'test-only')
     monkeypatch.setenv('PATTERNS_PINNED_DATA_REF', REF)
 
     def fake_model_export(_repo_root, data_ref, private_out):
@@ -236,15 +235,7 @@ def test_private_export_emits_hashed_index_and_auditor_detects_tampering(corpus,
         )
         return catalog
 
-    def fake_git(command, **kwargs):
-        assert kwargs['env']['GIT_LFS_SKIP_SMUDGE'] == '1'
-        if command[1] == 'clone':
-            for directory in ['research', 'data']:
-                shutil.copytree(root / directory, Path(command[-1]) / directory)
-        else:
-            assert command[-3:] == ['checkout', '--detach', REF]
-        return subprocess.CompletedProcess(command, 0)
-    monkeypatch.setattr(builder.subprocess, 'run', fake_git)
+    monkeypatch.setattr(builder, 'DATA_CLONE_DIR', str(root))
     monkeypatch.setattr(builder, 'export_private_model_library', fake_model_export)
     monkeypatch.setattr(builder, 'export_public_model_library', fake_public_model_export)
     assert builder.sync_private_dossiers()

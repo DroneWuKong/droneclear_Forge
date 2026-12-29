@@ -39,7 +39,7 @@ doc and `api-docs.html` in sync when adding a dataset there.**
 
 ## Freshness
 
-The PIE pipeline (`DroneWuKong/Ai-Project`, `.github/workflows/pie-daily.yml`)
+The PIE pipeline (`MidwestNiceUAS/UAS-Patterns`, `.github/workflows/pie-daily.yml`)
 regenerates and syncs the PIE datasets daily at **11:30 UTC**, with a repair
 pass at 12:10 UTC. Parts/intel masters sync from the upstream forge pipeline
 (09:00 UTC). Data changes at most once per day — cache accordingly; polling
@@ -115,5 +115,5 @@ unversioned; breaking changes are announced in the daily brief.
 ## Admin write path (internal)
 
 `POST /api/data?type=<dataset>` with `Authorization: Bearer
-$FORGE_BLOBS_ADMIN_KEY` writes a dataset to KV. Used by the Ai-Project
+$FORGE_BLOBS_ADMIN_KEY` writes a dataset to KV. Used by the UAS-Patterns
 pipeline sync; not for public use.

@@ -2,7 +2,7 @@
 
 The private Supply Web and dossiers read `/private/relationships.json`. A separate
 `/private/graphify.json` contains only active, affirmative, source-checked claims
-for Graphify traversal. Both come from the exact Ai-Project commit selected by
+for Graphify traversal. Both come from the exact UAS-Forge commit selected by
 the private build. No production model calls or graph database are required.
 Private sources and generated outputs remain behind the existing access gate;
 the public API and KV allowlists are unchanged.
@@ -62,7 +62,7 @@ remain visibly one publisher.
 
 ```sh
 python tools/private_evidence.py \
-  --upstream-dir /path/to/Ai-Project \
+  --upstream-dir /path/to/UAS-Patterns \
   --upstream-ref EXACT_40_CHARACTER_COMMIT \
   --output /private/work/relationships.json \
   --graph-output /private/work/graphify.json --strict
@@ -81,7 +81,7 @@ Inspect the primary sources and exact role before recording a decision:
 
 ```sh
 python tools/review_private_evidence.py \
-  --upstream-dir /path/to/Ai-Project --upstream-ref EXACT_40_CHARACTER_COMMIT \
+  --upstream-dir /path/to/UAS-Patterns --upstream-ref EXACT_40_CHARACTER_COMMIT \
   --record-id 'rel:RECORD_ID' --expected-fingerprint FULL_RECORD_FINGERPRINT \
   --status supported --reviewer 'Actual reviewer' --reviewed-on YYYY-MM-DD \
   --rationale 'The named source supports this specific variant and role.'
@@ -118,7 +118,7 @@ full evidence stays accessible on mobile. The BOM page displays configuration
 scope and suppresses an installed-total estimate for mixed options/test records.
 
 Merge the paired data and Forge changes and deploy the exact tested upstream
-revision. Merging Ai-Project main alone does not prove its generated-data branch
+revision. Merging UAS-Patterns main alone does not prove its generated-data branch
 contains the research. The release manifest pins both evidence outputs by hash;
 the auditor verifies the reviewed graph contains exactly the eligible records.
 

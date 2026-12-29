@@ -11,7 +11,7 @@
 
 // ─── BASE PATH ────────────────────────────────────────────────────────────────
 // In Netlify deploy: /data/dfr/ is served from the repo root
-// In local dev: adjust BASE to point at the Ai-Project data dir
+// In local dev: adjust BASE to point at the UAS-Patterns data dir
 const BASE = "/data/dfr";
 const DOCS = "/docs/dfr";
 

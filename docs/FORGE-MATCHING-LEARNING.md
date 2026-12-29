@@ -19,7 +19,7 @@ with latest dispositions. `truncated:true` blocks candidate building. Reviewer
 `accept-as-judgment`, `reject-as-noise` and `needs-context`, with required notes.
 No feedback endpoint can activate or promote a policy.
 
-The Ai-Project software learning cycle fits bounded matching weights from the
+The UAS-Patterns software learning cycle fits bounded matching weights from the
 reviewed export and writes minimized, frozen evidence to its private archive.
 Compatibility groups and warning-count ordering remain fixed. Matching is
 candidate-only until a separate serving adapter, signed promotion chain and
