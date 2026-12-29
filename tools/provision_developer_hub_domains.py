@@ -1,74 +1,57 @@
-"""Add only the six provider-returned developer-hub DNS records. No overwrites."""
+"""Verify developer DNS and signed-out access without changing either account."""
 import json
-import os
+import urllib.error
 from pathlib import Path
-import urllib.parse
+
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWED = {
-    'dev.prismoprime.com', 'labs.prismoprime.com',
-    '_openai-site-verification.dev.prismoprime.com', '_cf-custom-hostname.dev.prismoprime.com',
-    '_openai-site-verification.labs.prismoprime.com', '_cf-custom-hostname.labs.prismoprime.com',
+    'dev.prismoaerials.com', 'labs.prismoaerials.com',
+    '_openai-site-verification.dev.prismoaerials.com', '_cf-custom-hostname.dev.prismoaerials.com',
+    '_openai-site-verification.labs.prismoaerials.com', '_cf-custom-hostname.labs.prismoaerials.com',
 }
 
 
 def desired_records():
     config = json.loads((ROOT / 'data/developer-hub-domains.json').read_text())
-    if config['zone'] != 'prismoprime.com' or {r['name'] for r in config['records']} != ALLOWED:
+    if config['zone'] != 'prismoaerials.com' or len(config['records']) != len(ALLOWED) or {r['name'] for r in config['records']} != ALLOWED:
         raise ValueError('Developer DNS scope differs from the two authorized hostnames')
     for r in config['records']:
-        if r['type'] not in {'CNAME', 'TXT'} or not r.get('content'):
+        if r['type'] != ('TXT' if r['name'].startswith('_') else 'CNAME'):
             raise ValueError('Invalid developer DNS record')
         if r['type'] == 'CNAME' and (r['content'] != 'custom-domains.chatgpt.site' or r.get('proxied') is not False):
             raise ValueError('Developer CNAME must match the provider and remain DNS-only')
     return config['records']
 
 
-def missing_record(desired, existing):
-    relevant = [r for r in existing if r['name'] == desired['name']]
-    same = [r for r in relevant if r['type'] == desired['type'] and r['content'].rstrip('.') == desired['content'].rstrip('.')]
-    if same:
-        if desired['type'] == 'CNAME' and same[0].get('proxied') is not False:
-            raise ValueError('Existing developer CNAME is proxied; review it before changing')
-        return False
-    if relevant:
-        raise ValueError('Existing DNS record conflicts; refusing to replace it')
-    return True
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
-def provision():
-    token = os.environ.get('CLOUDFLARE_API_TOKEN', '')
-    if not token:
-        raise ValueError('Cloudflare token is unavailable')
-    def api(path, data=None):
-        request = urllib.request.Request('https://api.cloudflare.com/client/v4/' + path,
-            data=json.dumps(data).encode() if data is not None else None,
-            headers={'Authorization':'Bearer ' + token, 'Content-Type':'application/json'})
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                value = json.load(response)
-            if not value.get('success'):
-                raise ValueError()
-            return value['result']
-        except Exception:
-            raise ValueError('Cloudflare DNS operation failed; verify Zone DNS Edit for prismoprime.com') from None
-    zones = api('zones?name=prismoprime.com')
-    if len(zones) != 1:
-        raise ValueError('The token cannot identify the exact prismoprime.com zone')
-    zone = zones[0]['id']
-    count = 0
+def verify():
+    opener = urllib.request.build_opener(NoRedirect)
     for record in desired_records():
-        path = 'zones/' + zone + '/dns_records'
-        existing = api(path + '?' + urllib.parse.urlencode({'name':record['name']}))
-        if missing_record(record, existing):
-            api(path, {**record,'ttl':1,'comment':'Prismo developer hub provider validation'})
-            count += 1
-    print(json.dumps({'developer_hub_dns_verified':True,'created_records':count,'zone':'prismoprime.com'}))
+        name, kind = record['name'], record['type']
+        with urllib.request.urlopen(f'https://dns.google/resolve?name={name}&type={kind}', timeout=15) as response:
+            answers = json.load(response).get('Answer', [])
+        values = [a['data'].strip('"').rstrip('.') for a in answers
+                  if a['name'].rstrip('.') == name and a['type'] == {'CNAME': 5, 'TXT': 16}[kind]]
+        if kind == 'TXT':
+            if not any(v.startswith('openai-site-verification=') if name.startswith('_openai-') else bool(v) for v in values):
+                raise ValueError(f'Missing verification record for {name}')
+            continue
+        if record['content'] not in values:
+            raise ValueError(f'Unexpected service target for {name}')
+        try:
+            with opener.open(f'https://{name}/', timeout=15):
+                raise ValueError(f'Expected sign-in redirect for {name}')
+        except urllib.error.HTTPError as error:
+            if error.code != 302 or error.headers.get('Location') != '/login':
+                raise ValueError(f'Unexpected sign-in response for {name}') from None
+    print('Both developer domains require sign-in.')
 
 
 if __name__ == '__main__':
-    try:
-        provision()
-    except ValueError as error:
-        raise SystemExit(str(error)) from None
+    verify()
