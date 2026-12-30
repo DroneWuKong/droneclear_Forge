@@ -1,7 +1,8 @@
 // Two fixed public feeds. Only coarse counts leave the parser or enter shared KV.
 const AIR = 'https://api.adsb.lol/v2/type/B738,A320,A321,A20N,B38M,A319,A21N,B77W,B737,B789,A359,A333,B788,E75L,E190,B772,B739,B763,A332,B752,B77L,B744,B78X,A388,A35K,AT76,DH8D,CRJ9,E170,BCS3,BCS1,B39M,A339,B748,B733,B734,B735,B736,B753,B762,B764,B712,A318,A19N,A343,A346,A306,A310,E195,E290,E295,CRJ2,CRJ7,CRJX,E145,E135,E75S,AT75,AT72,AT45,AT46,DH8A,DH8B,DH8C,C208,C172,C182,C152,PA28,SR22,PC12,BE20,BE36,C56X,C25A,C25B,C680,C750,GLF5,GLF6,GLEX,CL60,CL35,E55P,H25B,FA7X,R44,EC35,AS50,B06,EC45,EC30,AW139,A139';
 const SEA = 'https://www.ndbc.noaa.gov/data/realtime2/ship_obs.txt';
-const KEY = 'atlas:traffic:v1';
+const KEY = 'atlas:traffic:v2';
+const SNAPSHOT = 'https://raw.githubusercontent.com/DroneWuKong/droneclear_Forge/atlas-samples/traffic.json';
 const MIN = 5;
 
 function cell(lat, lon) {
@@ -41,7 +42,7 @@ export function shipSample(text, now) {
 }
 
 async function download(url,limit) {
-  const response=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(12000)});
+  const response=await fetch(url,{headers:{'User-Agent':'AtlasTraffic/1.0 (+https://uas-forge.com/)'},redirect:'manual',signal:AbortSignal.timeout(12000)});
   if (!response.ok || !response.body) throw Error('Feed unavailable');
   let bytes=0,text='';
   const decoder=new TextDecoder();
@@ -62,23 +63,36 @@ function safe(sample,now,ttl) {
   }
   return {at:sample.at,cells};
 }
+export function validate(value,now) {
+  return {air:safe(value?.air,now,2700000),sea:safe(value?.sea,now,14400000)};
+}
+export async function collect(now) {
+  const [air,sea]=await Promise.allSettled([
+    download(AIR,12000000).then(t=>airSample(t,now)),
+    download(SEA,5000000).then(t=>shipSample(t,now))
+  ]);
+  return {air:air.value??null,sea:sea.value??null};
+}
 export async function traffic(req,env) {
   if (req.method!=='GET') return new Response(null,{status:405,headers:{Allow:'GET'}});
-  const now=Date.now();
-  try {
-    const store=env.PIE_DB;
-    const old=await store.get(KEY,'json');
-    let air=safe(old?.air,now,2700000), sea=safe(old?.sea,now,14400000);
-    if (!Number.isSafeInteger(old?.checked) || now-old.checked>=900000) {
-      const samples=await Promise.allSettled([
-        download(AIR,12000000).then(t=>airSample(t,now)),
-        download(SEA,5000000).then(t=>shipSample(t,now))
-      ]);
-      air=samples[0].value??air;
-      sea=samples[1].value??sea;
-      await store.put(KEY,JSON.stringify({checked:now,air,sea}),{expirationTtl:18000});
+  const now=Date.now(),store=env.PIE_DB;
+  let old;
+  try {old=await store?.get(KEY,'json')} catch {console.warn('Atlas cache read unavailable')}
+  let {air,sea}=validate(old,now);
+  if (!Number.isSafeInteger(old?.checked) || now-old.checked>=600000) {
+    let grid={};
+    try {grid=validate(JSON.parse(await download(SNAPSHOT,64000)),now)}
+    catch {console.warn('Atlas scheduled sample unavailable')}
+    if(!grid.air || !grid.sea || now-grid.air.at>1500000) {
+      const fresh=await collect(now);
+      grid.air=fresh.air??grid.air;
+      grid.sea=fresh.sea??grid.sea;
     }
-    if (air||sea) return Response.json({air,sea},{headers:{'Cache-Control':'public, max-age=120'}});
-  } catch { console.warn(JSON.stringify({event:'atlas_traffic_unavailable'})); }
+    if(grid.air&&(!air||grid.air.at>air.at))air=grid.air;
+    if(grid.sea&&(!sea||grid.sea.at>sea.at))sea=grid.sea;
+    try {await store?.put(KEY,JSON.stringify({checked:now,air,sea}),{expirationTtl:18000})}
+    catch {console.warn('Atlas cache write unavailable')}
+  }
+  if (air||sea) return Response.json({air,sea},{headers:{'Cache-Control':'public, max-age=120'}});
   return Response.json({air:null,sea:null},{status:503,headers:{'Cache-Control':'no-store'}});
 }

@@ -19,3 +19,16 @@ test('cached response is rebuilt with a strict output schema and independent exp
  assert.deepEqual(await (await traffic({method:'GET'},env)).json(),{air:{at:saved.air.at,cells:[[10,10]]},sea:null});
  assert.equal((await traffic({method:'POST'},env)).status,405);
 });
+test('scheduled counts work even with an unavailable edge cache',async t=>{
+ const now=Date.now();
+ const sample={at:now,cells:[[20,8,'untrusted'],[4,2]]};
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+   assert.equal(options.redirect,"manual");
+   assert.match(url,/^https:\/\/raw\.githubusercontent\.com\//);
+   return Response.json({air:sample,sea:sample});
+ });
+ const fail=async()=>{throw Error('unavailable')};
+ const result=await traffic({method:'GET'},{PIE_DB:{get:fail,put:fail}});
+ assert.equal(result.status,200);
+ assert.deepEqual((await result.json()).air,{at:now,cells:[[20,8]]});
+});
