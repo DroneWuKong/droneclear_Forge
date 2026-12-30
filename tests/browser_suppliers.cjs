@@ -108,14 +108,15 @@ const {chromium} = require('playwright');
     await page.locator('#supplier-availability').selectOption('out_of_stock');
     assert.equal(await cards.first().locator('h3').innerText(),'Component 15002');
     await page.locator('[data-supplier-currency]').selectOption('USD');
-    datasets.offers.offers=[fixture];
+    datasets.offers.offers=[{...fixture,match_status:'catalog_new'}];
     bodies=publication();
     await page.goto(base+'/builder/?category='+encodeURIComponent(category),{waitUntil:'domcontentloaded'});
     await page.locator(`.part-card[data-pid=${JSON.stringify(part.pid)}] .part-details`).click();
     await page.waitForSelector('#builder-supplier-offers .supplier-offer');
     assert.match(await page.locator('#builder-supplier-offers .supplier-price').textContent(),/11\.50.*–.*23\.00/);
+    assert.match(await page.locator('#builder-supplier-offers').innerText(),/Specifications unverified/);
     const grid=JSON.stringify({schema:1,profiles:{shop:['Test supplier','CZ']},listings:[
-      ['shop',part.pid,'Reviewed listing',null,'sku-123',null,null,null,'10',null,'EUR','unknown','in_stock',fixture.observed_at,fixture.expires_at,'https://shop.example/item',null],
+      ['shop',part.pid,'Matched listing',null,'sku-123',null,null,null,'10',null,'EUR','unknown','in_stock',fixture.observed_at,fixture.expires_at,'https://shop.example/item',null,'catalog_exact'],
       ['shop',null,'Independent listing <img>',null,'unique-456',null,null,null,'15',null,'EUR','unknown','in_stock','2020-01-01','2020-01-02','https://shop.example/other',null]
     ]});
     const hash=crypto.createHash('sha256').update(grid).digest('hex');
@@ -126,6 +127,7 @@ const {chromium} = require('playwright');
     await search.fill(part.pid);
     await page.waitForSelector('.catalog-offer');
     assert.equal(await page.locator('.catalog-offer button').innerText(),'View part '+part.pid);
+    assert.match(await page.locator('.catalog-offer').innerText(),/Automatic catalog match/);
     await page.locator('.catalog-offer button').click();
     await page.waitForSelector('#detail-modal.open');
     await page.keyboard.press('Escape');
