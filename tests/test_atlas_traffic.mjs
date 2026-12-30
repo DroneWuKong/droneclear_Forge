@@ -22,7 +22,8 @@ test('cached response is rebuilt with a strict output schema and independent exp
 test('scheduled counts work even with an unavailable edge cache',async t=>{
  const now=Date.now();
  const sample={at:now,cells:[[20,8,'untrusted'],[4,2]]};
- t.mock.method(globalThis,'fetch',async url=>{
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+   assert.equal(options.redirect,"manual");
    assert.match(url,/^https:\/\/raw\.githubusercontent\.com\//);
    return Response.json({air:sample,sea:sample});
  });

@@ -42,7 +42,7 @@ export function shipSample(text, now) {
 }
 
 async function download(url,limit) {
-  const response=await fetch(url,{headers:{'User-Agent':'AtlasTraffic/1.0 (+https://uas-forge.com/)'},redirect:'error',signal:AbortSignal.timeout(12000)});
+  const response=await fetch(url,{headers:{'User-Agent':'AtlasTraffic/1.0 (+https://uas-forge.com/)'},redirect:'manual',signal:AbortSignal.timeout(12000)});
   if (!response.ok || !response.body) throw Error('Feed unavailable');
   let bytes=0,text='';
   const decoder=new TextDecoder();
