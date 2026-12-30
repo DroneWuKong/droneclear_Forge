@@ -112,23 +112,37 @@
       <a href="${escape(source)}" target="_blank" rel="noopener noreferrer">View supplier listing</a>
       <small>Supplier-reported observation · shipping charges may apply.</small></article>`;
   }
-  async function mount(element, partId) {
+  function merchantLinks(urls) {
+    if (!Array.isArray(urls)) return '';
+    const links = [...new Set(urls.map(safeUrl).filter(Boolean))];
+    if (!links.length) return '';
+    return '<div class="merchant-links"><h3>More product listings</h3>' +
+      links.map(url => '<a target="_blank" rel="noopener noreferrer" href="' + escape(url) +
+        '">' + escape(new URL(url).hostname.replace(/^www\./, '')) + ' ↗</a>').join('') +
+      '<small>AI-matched listings. Check the exact variant, price and stock with the seller.</small></div>';
+  }
+  async function mount(element, partId, urls) {
+    const listings = merchantLinks(urls);
     if(!element)return;
     element.dataset.supplierPart=partId || '';
-    element.innerHTML='<h3>Supplier offers</h3><p>Loading supplier observations…</p>';
+    element.innerHTML=listings+'<h3>Supplier offers</h3><p>Loading supplier observations…</p>';
     try {
       const data=await load();
       if(element.dataset.supplierPart!==(partId || ''))return;
       const offers=data.offers.offers.filter(o=>['reviewed','catalog_exact','catalog_new'].includes(o.match_status) && o.part_id===partId && partId);
       function render() {
         const currency=currencyChoice();
-        element.innerHTML='<h3>Supplier offers</h3>'+currencyControl(data.fx,currency)
+        if (!offers.length && listings) {
+          element.innerHTML = listings;
+          return;
+        }
+        element.innerHTML=listings+'<h3>Supplier offers</h3>'+currencyControl(data.fx,currency)
           +(offers.length?offers.map(o=>offerCard(o,data.suppliers.suppliers,currency,data.fx)).join(''):'<p>No exact supplier matches are published for this component.</p>')
           +'<p><a href="/suppliers/">Supplier directory</a></p>';
         element.querySelector('select').onchange=e=>{try{localStorage.setItem(key,e.target.value);}catch{}render();};
       }
       render();
-    } catch {if(element.dataset.supplierPart===(partId || ''))element.innerHTML='<h3>Supplier offers</h3><p>Supplier data is temporarily unavailable. <a href="/suppliers/">Open supplier directory</a></p>';}
+    } catch {if(element.dataset.supplierPart===(partId || ''))element.innerHTML=listings+'<h3>Supplier offers</h3><p>Supplier data is temporarily unavailable. <a href="/suppliers/">Open supplier directory</a></p>';}
   }
   const pageSize = 100;
   function pagination(page, pages, position) {
@@ -198,5 +212,5 @@
       filter();
     } catch(error) {app.textContent=error.message;}
   }
-  return {fresh,rateAvailable,convert,format,stock,comparable,load,mount,boot,offerCard,escape,safeUrl,listingUrl};
+  return {merchantLinks,fresh,rateAvailable,convert,format,stock,comparable,load,mount,boot,offerCard,escape,safeUrl,listingUrl};
 });
