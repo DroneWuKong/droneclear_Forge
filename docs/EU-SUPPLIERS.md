@@ -85,3 +85,9 @@ node tests/browser_suppliers.cjs build
 
 For an existing local Chromium installation, the browser test accepts
 `BROWSER_EXECUTABLE`; CI installs the pinned Playwright browser.
+
+## Integrated parts search
+
+The shared Parts & suppliers page at `/browse/` queries the catalog and a compact supplier index with one input. Build the index only from the validated public release. Its filename includes its SHA-256 digest, which the page checks before using it. An unavailable or mismatched index leaves the catalog usable.
+
+Product, manufacturer, supplier, SKU, MPN and GTIN text can find a listing. Only a reviewed part ID can open a catalog record. A listing without that association stays outside Builder and compliance filters. The listing’s country filter refers to the seller, and In stock excludes expired observations. The directory at `/suppliers/` retains profile links, dispatch filters, currency conversions and change history.

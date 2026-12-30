@@ -342,18 +342,19 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
     </div>
 </div>
 
-<p style="padding:0 16px"><a href="/suppliers/">EU suppliers · prices and reported availability</a></p>
+<script src="/static/supplier-search.js" defer></script>
 <link rel="stylesheet" href="/static/suppliers.css"><script src="/static/suppliers.js"></script>
 <!-- Global search — shown on home screen only -->
 <div id="global-search-bar" style="display:none;">
     <div class="global-search-wrap">
-        <label class="browse-field-label" for="global-search-input">Search all components</label>
+        <label class="browse-field-label" for="global-search-input">Search parts and supplier listings</label>
         <div class="global-search-container">
             <i class="ph ph-magnifying-glass global-search-icon"></i>
-            <input type="text" class="global-search" id="global-search-input" placeholder="Search 3,495+ parts across all categories..." autocomplete="off" autocorrect="off" spellcheck="false">
+            <input type="text" class="global-search" id="global-search-input" placeholder="Part, seller, SKU or model…" autocomplete="off" autocorrect="off" spellcheck="false">
         </div>
     </div>
-    <div class="global-search-meta" id="global-search-meta"></div>
+    <div class="global-search-meta" id="global-search-meta" role="status"></div>
+    <section id="offer-search" data-digest="__SUPPLIER_DIGEST__" aria-label="Supplier search results" hidden></section>
 </div>
 
 <!-- Content area — swapped by JS -->
@@ -573,8 +574,6 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             const results = await Promise.allSettled(allCategories.map(c => loadCategory(c.slug)));
             indexState = results.every(r => r.status === 'fulfilled') ? 'ready' : 'partial';
             const input = document.getElementById('global-search-input');
-            const total = Object.values(allComponents).reduce((s, a) => s + a.length, 0);
-            input.placeholder = 'Search ' + total.toLocaleString() + ' parts';
             if (input.value.trim() && document.getElementById('global-search-bar').style.display !== 'none') {
                 clearTimeout(globalSearchTimeout);
                 runGlobalSearch(input.value);
@@ -613,16 +612,15 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 
     // ── VIEW: Categories grid ──
     function showCategories() {
+        window.SupplierSearch?.reset();
+        document.getElementById('global-search-meta').textContent = '';
         navStack = [];
-        pushNav(showCategories, 'Parts Database', allCategories.length + ' categories');
+        pushNav(showCategories, 'Parts & suppliers', allCategories.length + ' categories');
 
         // Show global search bar
         const gsBar = document.getElementById('global-search-bar');
         if (gsBar) {
             gsBar.style.display = 'block';
-            const totalParts = Object.values(allComponents).reduce((s, a) => s + a.length, 0);
-            const input = document.getElementById('global-search-input');
-            if (input) input.placeholder = `Search ${totalParts.toLocaleString()}+ parts across all categories...`;
         }
 
         content.innerHTML = '<div class="browse-grid">' +
@@ -639,6 +637,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 
     // Hide global search when entering a category
     function hideGlobalSearch() {
+        window.SupplierSearch?.reset();
         const gsBar = document.getElementById('global-search-bar');
         if (gsBar) { gsBar.style.display = 'none'; }
         clearTimeout(globalSearchTimeout);
@@ -684,9 +683,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         }
 
         // Update meta
-        const catLabel = catLabels;
         if (meta) meta.textContent = (indexState === 'partial' ? 'Some categories unavailable. ' : '') +
-            (results.length === 0 ? 'No results' : `${results.length} result${results.length !== 1 ? 's' : ''}`);
+            `${results.length} catalog part${results.length !== 1 ? 's' : ''}`;
 
         // Compute NDAA counts for filter pills
         const ndaaOk  = results.filter(p => p.ndaa_compliant === true).length;
@@ -704,6 +702,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         else if (activeNdaa === 'china')    filtered = results.filter(p => (p.manufacturer_country||'').toLowerCase().includes('china'));
         else if (activeNdaa === 'usa')      filtered = results.filter(p => ['usa','united states'].includes((p.manufacturer_country||'').toLowerCase()));
 
+        window.SupplierSearch?.search(query,filtered,allComponents,activeNdaa);
         // Build NDAA pills HTML
         let pillsHtml = '';
         if (ndaaOk + ndaaBad + china + usa > 0) {
@@ -719,7 +718,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         // Hide category grid, show results list
         let html = pillsHtml + '<div class="browse-list search-results">';
         if (filtered.length === 0) {
-            html += `<div class="browse-empty"><i class="ph ph-magnifying-glass" style="font-size:32px;display:block;margin-bottom:8px;opacity:0.3"></i>No parts match "${esc(query)}"${activeNdaa !== 'all' ? ' with current filter' : ''}</div>`;
+            html += `<div class="browse-empty"><i class="ph ph-magnifying-glass" style="font-size:32px;display:block;margin-bottom:8px;opacity:0.3"></i>No catalog parts match "${esc(query)}"${activeNdaa !== 'all' ? ' with current filter' : ''}</div>`;
         } else {
             for (const p of filtered.slice(0, 100)) {
                 const hasImg = p.image_file && !p.image_file.startsWith('data:');
@@ -767,10 +766,13 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         if (!input) return;
         input.addEventListener('input', function() {
             clearTimeout(globalSearchTimeout);
+            window.SupplierSearch?.reset();
+            ndaaFilter = 'all';
             globalSearchTimeout = setTimeout(() => runGlobalSearch(this.value), 180);
         });
         input.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') {
+                clearTimeout(globalSearchTimeout);
                 this.value = '';
                 ndaaFilter = 'all';
                 showCategories();
@@ -1658,7 +1660,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             ${p.ndaa_note ? `<div style="margin-top:10px;padding:8px 10px;background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.2);border-radius:6px;font-size:11px;color:var(--text-dim)">${p.ndaa_note}</div>` : ''}
             ${renderPieFlags(getPieFlags(category, p.name||'', p.manufacturer||'', p.ndaa_compliant))}
             ${sourceFooterHtml}
-            <section id="browse-supplier-offers" aria-label="EU supplier offers"></section>
+            <section id="browse-supplier-offers" aria-label="Supplier offers"></section>
         `;
         ForgeSuppliers.mount(document.getElementById('browse-supplier-offers'), p.pid);
         modal.classList.add('open');

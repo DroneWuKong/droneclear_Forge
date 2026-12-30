@@ -34,7 +34,7 @@ const {chromium} = require('playwright');
     const now=new Date(), date=now.toISOString().slice(0,10);
     const datasets={};
     for(const name of ['suppliers','offers','changes','fx','health'])datasets[name]=JSON.parse(fs.readFileSync(path.join(root,`data/suppliers/${name}.v1.json`),'utf8'));
-    datasets.offers.offers=[{offer_id:'test-offer',supplier_id:'SUP-DE-FPV24',part_id:part.pid,
+    datasets.offers.offers=[{offer_id:'test-offer',match_status:'reviewed',supplier_id:'SUP-DE-FPV24',part_id:part.pid,
       identity:{name:'Test component <script>alert(1)</script>'},price:{amount:'10.00',amount_max:'20.00',currency:'EUR',tax:'unknown',pack_quantity:null},
       availability:{status:'in_stock',quantity:10,quantity_kind:'lower_bound_exclusive',lead_time_days:null},ships_from:[],
       observed_at:now.toISOString(),expires_at:new Date(+now+72*3600000).toISOString(),source_url:'https://www.fpv24.com/en/test/component'}];
@@ -114,6 +114,29 @@ const {chromium} = require('playwright');
     await page.locator(`.part-card[data-pid=${JSON.stringify(part.pid)}] .part-details`).click();
     await page.waitForSelector('#builder-supplier-offers .supplier-offer');
     assert.match(await page.locator('#builder-supplier-offers .supplier-price').textContent(),/11\.50.*–.*23\.00/);
+    const grid=JSON.stringify({schema:1,profiles:{shop:['Test supplier','CZ']},listings:[
+      ['shop',part.pid,'Reviewed listing',null,'sku-123',null,null,null,'10',null,'EUR','unknown','in_stock',fixture.observed_at,fixture.expires_at,'https://shop.example/item',null],
+      ['shop',null,'Independent listing <img>',null,'unique-456',null,null,null,'15',null,'EUR','unknown','in_stock','2020-01-01','2020-01-02','https://shop.example/other',null]
+    ]});
+    const hash=crypto.createHash('sha256').update(grid).digest('hex');
+    await page.route('**/data/suppliers/search-*.json',route=>route.fulfill({contentType:'application/json',body:grid}));
+    await page.goto(base+'/browse/');
+    await page.locator('#offer-search').evaluate((el,digest)=>el.dataset.digest=digest,hash);
+    const search=page.locator('#global-search-input');
+    await search.fill(part.pid);
+    await page.waitForSelector('.catalog-offer');
+    assert.equal(await page.locator('.catalog-offer button').innerText(),'View part '+part.pid);
+    await page.locator('.catalog-offer button').click();
+    await page.waitForSelector('#detail-modal.open');
+    await page.keyboard.press('Escape');
+    await search.fill('unique-456');
+    await page.waitForSelector('.catalog-offer:has-text("Independent listing")');
+    assert.equal(await page.locator('.catalog-offer button,.catalog-offer img').count(),0);
+    assert.match(await page.locator('.catalog-offer').innerText(),/Stale observation/);
+    await page.locator('#offer-search input').check();
+    assert.equal(await page.locator('.catalog-offer').count(),0);
+    await search.press('Escape');
+    assert.equal(await page.locator('#offer-search').isVisible(),false);
     assert.equal(errors.length,0,errors.join('\n'));
     console.log('PASS supplier directory, mobile layout, currency choice, stock filter, escaped source text, and Builder offer panel');
   } finally {await browser?.close();await new Promise(resolve=>server.close(resolve));}
