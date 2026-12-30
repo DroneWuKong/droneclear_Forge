@@ -71,3 +71,14 @@ test('supplier research records retain semantics and source observation date',()
   assert.match(records[1].semantics,/not independently verified/);
   assert.match(records[1].summary,/expires/);
 });
+test('catalog cross-links are optional and separate from price and stock observations',()=>{
+  assert.equal(ui.merchantLinks(undefined),'');
+  assert.equal(ui.merchantLinks(['javascript:void(0)','https://user@example.org/a','http://insecure.test/']),'');
+  const url='https://www.shop.example/items/123';
+  const result=ui.merchantLinks([url,url]);
+  assert.equal(result.match(/<a /g).length,1);
+  assert.ok(result.includes('shop.example ↗'));
+  assert.ok(result.includes('AI-matched listings'));
+  assert.ok(result.includes('noopener noreferrer'));
+  assert.ok(!result.includes('In stock'));
+});
