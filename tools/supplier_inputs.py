@@ -90,3 +90,30 @@ def validate_supplier_inputs(data_dir):
         if row.get('provenance') not in ('public_supplier_page', 'public_supplier_feed'):
             raise ValueError('Unrecognized observation provenance')
     return True
+
+
+def build_supplier_search(directory):
+    """Project the validated public snapshot into a smaller, content-addressed search file."""
+    directory = Path(directory)
+    def read(name):
+        return json.loads((directory / (name + '.v1.json')).read_bytes())
+
+    profiles = {p['id']: [p['name'], p.get('country')] for p in read('suppliers')['suppliers']}
+    offers = read('offers')
+    listings = []
+    for offer in offers['offers']:
+        identity, price = offer['identity'], offer['price']
+        # A supplier SKU is scoped to one store. Never use it to assign a catalog ID.
+        reviewed = offer.get('part_id') if offer.get('match_status') == 'reviewed' else None
+        listings.append([
+            offer['supplier_id'], reviewed, identity['name'], identity.get('manufacturer'),
+            identity.get('sku'), identity.get('mpn'), identity.get('gtin'), identity.get('variant'),
+            price.get('amount'), price.get('amount_max'), price.get('currency'), price['tax'],
+            offer.get('availability', {}).get('status', 'unknown'), offer['observed_at'], offer['expires_at'],
+            offer['source_url'], offer.get('requested_url') if offer['supplier_id']=='SUP-DE-FPV24' else None,
+        ])
+    content = json.dumps(dict(schema=1, profiles=profiles, listings=listings),
+                         ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()
+    digest = hashlib.sha256(content).hexdigest()
+    (directory / f'search-{digest}.json').write_bytes(content)
+    return digest

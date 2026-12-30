@@ -9,7 +9,7 @@ HELP = set('support donate terms privacy contribute analytics data-status miner-
 LEARN = set('guides academy start software-library troubleshoot'.split())
 ALIASES = {'forge', 'hub', 'intel', 'tools-home'}
 LABELS = {'':'Build home','builder':'My build','models':'Developer models','patterns-home':'Today','ask-pie':'Research a question','intel/feed':'News','pie-search':'Advanced record search','cost':'Cost estimate','priorities':'Watchlist & priorities','miner-health':'Dataset coverage','intel-health':'Collection pipeline','data-status':'Data status','gallery':'Example builds','tools':'RF tools'}
-LABELS.update({'suppliers':'EU suppliers', 'ttps':'Defense signals', 'guide':'Build guide'})
+LABELS.update({'suppliers':'Supplier directory', 'browse':'Parts & suppliers', 'ttps':'Defense signals', 'guide':'Build guide'})
 LABELS['test-lab'] = 'System Test Lab'
 LABELS['session-recorder'] = 'UAS Session Recorder'
 DESCRIPTIONS = {'builder':'Select parts and review recorded compatibility in your current build.','models':'Download the retained CUAS detector family with formats, hashes, metrics, and integration guidance.','ask-pie':'Find cited records and save an evidence packet.','pie-search':'Filter and inspect the full indexed corpus.','cost':'Review prices and weights for your saved parts or a catalog model.','tools':'Terrain, channel planning, mesh planning, and link budget tools.','intel/feed':'UAS-related articles, with a separate full-corpus view.','gallery':'Unvalidated example component lists to inspect in the Builder.'}
@@ -49,6 +49,10 @@ def write_directory(pages, source, output):
         origin='https://uas-patterns.com' if route in PATTERNS_ROUTES else 'https://uas-forge.com'
         entries.append({'title':LABELS.get(route,title),'description':DESCRIPTIONS.get(route, ''),'area':area,'url':origin+'/'+route+'/' if route else origin+'/'})
     for row in entries:
+        if row['url'] == 'https://uas-forge.com/browse/':
+            row['areas'] = ['Build', 'Research']
+            row['area_urls'] = {'Research': 'https://uas-patterns.com/browse/'}
+            row['description'] = 'Search catalog components and retailer listings together by product, model, seller or SKU.'
         if row['url'] == 'https://uas-forge.com/suppliers/':
             row['areas'] = ['Build', 'Research']
             row['area_urls'] = {'Research': 'https://uas-patterns.com/suppliers/'}

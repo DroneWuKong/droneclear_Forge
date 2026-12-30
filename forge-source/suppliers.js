@@ -113,20 +113,20 @@
   async function mount(element, partId) {
     if(!element)return;
     element.dataset.supplierPart=partId || '';
-    element.innerHTML='<h3>EU supplier offers</h3><p>Loading supplier observations…</p>';
+    element.innerHTML='<h3>Supplier offers</h3><p>Loading supplier observations…</p>';
     try {
       const data=await load();
       if(element.dataset.supplierPart!==(partId || ''))return;
-      const offers=data.offers.offers.filter(o=>o.part_id===partId && partId);
+      const offers=data.offers.offers.filter(o=>o.match_status==='reviewed' && o.part_id===partId && partId);
       function render() {
         const currency=currencyChoice();
-        element.innerHTML='<h3>EU supplier offers</h3>'+currencyControl(data.fx,currency)
+        element.innerHTML='<h3>Supplier offers</h3>'+currencyControl(data.fx,currency)
           +(offers.length?offers.map(o=>offerCard(o,data.suppliers.suppliers,currency,data.fx)).join(''):'<p>No exact supplier matches are published for this component.</p>')
-          +'<p><a href="/suppliers/">Browse all EU suppliers</a></p>';
+          +'<p><a href="/suppliers/">Supplier directory</a></p>';
         element.querySelector('select').onchange=e=>{try{localStorage.setItem(key,e.target.value);}catch{}render();};
       }
       render();
-    } catch {if(element.dataset.supplierPart===(partId || ''))element.innerHTML='<h3>EU supplier offers</h3><p>Supplier data is temporarily unavailable. <a href="/suppliers/">Open supplier directory</a></p>';}
+    } catch {if(element.dataset.supplierPart===(partId || ''))element.innerHTML='<h3>Supplier offers</h3><p>Supplier data is temporarily unavailable. <a href="/suppliers/">Open supplier directory</a></p>';}
   }
   const pageSize = 100;
   function pagination(page, pages, position) {
@@ -196,5 +196,5 @@
       filter();
     } catch(error) {app.textContent=error.message;}
   }
-  return {fresh,rateAvailable,convert,format,stock,comparable,load,mount,boot,offerCard,escape,safeUrl};
+  return {fresh,rateAvailable,convert,format,stock,comparable,load,mount,boot,offerCard,escape,safeUrl,listingUrl};
 });

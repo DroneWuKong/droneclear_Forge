@@ -30,8 +30,8 @@ async function serve(context) {
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const cases = [
-      ['uas-forge.com','/suppliers/','build','EU suppliers'],
-      ['uas-patterns.com','/suppliers/','research','EU suppliers'],
+      ['uas-forge.com','/suppliers/','build','Supplier directory'],
+      ['uas-patterns.com','/suppliers/','research','Supplier directory'],
       ['uas-patterns.com','/ttps/','research','Defense signals'],
       ['uas-forge.com','/builder/','build','My build'],
       ['uas-patterns.com','/builder/','research','My build','build'],
@@ -85,7 +85,7 @@ async function serve(context) {
       assert.equal(new URL(page.url()).pathname,'/suppliers/');
       await page.goto('https://'+host+'/tools-home/?area='+ (area==='build' ? 'Build' : 'Research'));
       await page.locator('#tool-search').fill('European supplier');
-      await page.waitForFunction(() => document.querySelectorAll('#tool-results a').length === 1 && document.querySelector('#tool-results a').textContent.includes('EU suppliers'));
+      await page.waitForFunction(() => document.querySelectorAll('#tool-results a').length === 1 && document.querySelector('#tool-results a').textContent.includes('Supplier directory'));
       assert.equal(await page.locator('#tool-results a').count(),1);
       assert.equal(await page.locator('#tool-results a').getAttribute('href'),'https://'+host+'/suppliers/');
     }
@@ -93,7 +93,7 @@ async function serve(context) {
     const noJs = await browser.newContext({javaScriptEnabled:false,viewport:{width:390,height:844}});
     await serve(noJs); const fallback = await noJs.newPage();
     await fallback.goto('https://uas-forge.com/suppliers/');
-    assert.equal(await fallback.locator('#dc-nav-page').innerText(),'EU suppliers');
+    assert.equal(await fallback.locator('#dc-nav-page').innerText(),'Supplier directory');
     assert.equal(await fallback.locator('#dc-nav-right').isVisible(),true,'Workspace links survive disabled JS');
     await fallback.goto('https://uas-patterns.com/tools-home/');
     assert.ok(await fallback.locator('a[href="https://uas-patterns.com/suppliers/"]').count()>0);

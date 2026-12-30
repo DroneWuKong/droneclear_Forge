@@ -760,7 +760,8 @@ _UNIFIED_NAV = r"""<!-- ── Unified UAS navigation (Research / Build / Learn)
       <a class="dc-dom-sublink" href="https://uas-patterns.com/patterns-home/" data-page="patterns-home">Today</a>
       <a class="dc-dom-sublink" href="https://uas-patterns.com/ask-pie/" data-page="ask-pie">Research a question</a>
       <a class="dc-dom-sublink" href="https://uas-patterns.com/intel/feed/" data-page="intel-feed">News</a>
-      <a class="dc-dom-sublink" href="https://uas-patterns.com/suppliers/" data-page="suppliers">EU suppliers</a>
+      <a class="dc-dom-sublink" href="https://uas-patterns.com/browse/" data-page="browse">Parts &amp; suppliers</a>
+      <a class="dc-dom-sublink" href="https://uas-patterns.com/suppliers/" data-page="suppliers">Supplier directory</a>
       <a class="dc-dom-sublink" href="https://uas-patterns.com/priorities/" data-page="priorities">Watchlist & priorities</a>
       <a class="dc-dom-sublink" href="https://uas-patterns.com/forecast-accountability/" data-page="forecast-accountability">Forecasts</a>
       <a class="dc-dom-sublink" href="https://uas-patterns.com/adversary-bom/" data-page="adversary-bom">Adversary BOM</a>
@@ -777,8 +778,8 @@ _UNIFIED_NAV = r"""<!-- ── Unified UAS navigation (Research / Build / Learn)
     <div class="dc-dom-sublinks">
       <a class="dc-dom-sublink" href="https://uas-forge.com/" data-page="home">Build home</a>
       <a class="dc-dom-sublink" href="https://uas-forge.com/builder/" data-page="builder">My build</a>
-      <a class="dc-dom-sublink" href="https://uas-forge.com/browse/" data-page="browse">Parts</a>
-      <a class="dc-dom-sublink" href="https://uas-forge.com/suppliers/" data-page="suppliers">EU suppliers</a>
+      <a class="dc-dom-sublink" href="https://uas-forge.com/browse/" data-page="browse">Parts &amp; suppliers</a>
+      <a class="dc-dom-sublink" href="https://uas-forge.com/suppliers/" data-page="suppliers">Supplier directory</a>
       <a class="dc-dom-sublink" href="https://uas-forge.com/platforms/" data-page="platforms">Platforms</a>
       <a class="dc-dom-sublink" href="https://uas-forge.com/ecosystem/" data-page="ecosystem">OEM catalog</a>
       <a class="dc-dom-sublink" href="https://uas-forge.com/guide/" data-page="guide">Build guide</a>
@@ -830,13 +831,13 @@ _UNIFIED_NAV = r"""<!-- ── Unified UAS navigation (Research / Build / Learn)
 
   // Page labels for the top bar
   var labels = {
-    'browse':'Browse','wingman':'Wingman','intel':'Intel Hub','compare':'Compare',
+    'browse':'Parts & suppliers','wingman':'Wingman','intel':'Intel Hub','compare':'Compare',
     'compliance':'Compliance','dossier':'Dossier','platforms':'Platforms','regs':'Regs',
     'stack-builder':'Stack Builder','circuit-forge':'Circuit Forge','report':'Compliance Report','tools-home':'Tools',
     'software-library':'Software Library','models':'Developer Models','test-lab':'System Test Lab','session-recorder':'UAS Session Recorder','ecosystem':'OEM Catalog','industry':'Industry','tracker':'Contract Tracker',
     'patterns-home':'Today','priorities':'Watchlist & priorities','ask-pie':'Research','intel-feed':'News','data-status':'Data status','brief':'Brief','patterns':'Flags','clock':'UAS Clock','ddg':'DDG Tracker',
     'adversary-bom':'Adversary BOM','mirroring':'Component Mirroring','actors':'Threat Actors',
-    'suppliers':'EU suppliers','guide':'Build guide','ttps':'Defense signals','evasion':'Sanctions-Evasion','market-lens':'Market Lens',
+    'suppliers':'Supplier directory','guide':'Build guide','ttps':'Defense signals','evasion':'Sanctions-Evasion','market-lens':'Market Lens',
     'forecast-accountability':'Forecast Accountability','pie-trends':'PIE Trends',
     'pie-search':'Search','brief-archive':'Brief Archive','miner-health':'Data Quality','intel-health':'Intel Health',
     'contribute-doctrine':'Contribute Doctrine','audit-doctrine':'Doctrine Audit',
@@ -2883,12 +2884,15 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
         raise RuntimeError("Public data generation failed") from e
 
     # Process HTML pages
-    from tools.supplier_inputs import PUBLIC_NAMES, validate_supplier_inputs
+    from tools.supplier_inputs import PUBLIC_NAMES, validate_supplier_inputs, build_supplier_search
+    supplier_digest = ''
     if validate_supplier_inputs(SRC_DIR):
         supplier_target = Path(BUILD_DIR) / 'data/suppliers'
         supplier_target.mkdir(parents=True, exist_ok=True)
         for key, name in PUBLIC_NAMES.items():
             shutil.copy2(Path(SRC_DIR) / (name + '.json'), supplier_target / (key + '.v1.json'))
+
+        supplier_digest = build_supplier_search(supplier_target)
 
     for src_name, dst_path in PAGES.items():
         # Both Build entry URLs use one canonical template to prevent visual drift.
@@ -2900,6 +2904,8 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
         
         with open(src_file, 'r', encoding='utf-8') as f:
             html = f.read()
+        if src_name == 'browse.html':
+            html = html.replace('__SUPPLIER_DIGEST__', supplier_digest)
         html = inject_catalog_counts(html, src_name)
         
         # Calculate nesting depth for relative paths
