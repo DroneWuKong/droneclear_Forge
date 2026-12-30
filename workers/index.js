@@ -6,6 +6,7 @@
  * This router lives at workers/index.js and is imported by the Pages Function.
  */
 
+import {traffic} from './atlas-traffic.mjs';
 import forgeData    from './forge-data.js';
 import claudeProxy  from './claude-proxy.js';
 import wingmanApi   from './wingman-api.js';
@@ -40,6 +41,7 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
     // Route table
+    if (path === '/api/atlas-traffic') return traffic(req, env);
     if (path === '/api/data' || path.startsWith('/api/data?'))
       return forgeData.fetch(req, env, ctx);
 
