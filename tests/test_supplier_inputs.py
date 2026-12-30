@@ -65,19 +65,21 @@ class SupplierInputTests(unittest.TestCase):
                 with self.assertRaises(ValueError): validate_supplier_inputs(self.root)
 
 
-    def test_compact_search_only_joins_reviewed_ids(self):
+    def test_compact_search_only_joins_published_ids(self):
         (self.root/'suppliers.v1.json').write_text(json.dumps({'suppliers':[
             {'id':'shop','name':'Shop','country':'CZ','identity_source':'unneeded'}]}))
         row=dict(supplier_id='shop',part_id='FC-1',identity={'name':'Board','sku':'FC-1'},
                  price={'tax':'unknown'},observed_at='2026-12-01',expires_at='2026-12-04',
                  source_url='https://example.org/board',evidence_sha256='unneeded')
         (self.root/'offers.v1.json').write_text(json.dumps({'offers':[
-            dict(row,match_status='unmatched'),dict(row,match_status='reviewed')]}))
+            dict(row,match_status=s) for s in ('unmatched','reviewed','catalog_exact','catalog_new','ambiguous','exact')]}))
         digest=build_supplier_search(self.root)
         content=(self.root/f'search-{digest}.json').read_bytes()
         self.assertEqual(hashlib.sha256(content).hexdigest(),digest)
         self.assertNotIn(b'unneeded',content)
-        self.assertEqual([r[1] for r in json.loads(content)['listings']],[None,'FC-1'])
+        self.assertEqual([r[1] for r in json.loads(content)['listings']],[None,'FC-1','FC-1','FC-1',None,None])
+        self.assertEqual([r[-1] for r in json.loads(content)['listings']],
+                         [None,'reviewed','catalog_exact','catalog_new',None,None])
 
 
 if __name__ == '__main__': unittest.main()

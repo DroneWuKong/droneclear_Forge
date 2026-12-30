@@ -1,4 +1,4 @@
-/* A seller observation can link to a reviewed part, but cannot create one. */
+/* A seller observation can link to a published part, but cannot create one. */
 (() => {
   'use strict';
   const box=document.getElementById('offer-search');
@@ -32,10 +32,10 @@
     if(index.schema!==1)throw Error('Unknown supplier index');
     return index.listings.map(row=>{
       const [supplier_id,pid,name,brand,sku,mpn,gtin,variant,amount,amount_max,currency,tax,status,
-        observed_at,expires_at,source_url,requested_url]=row;
+        observed_at,expires_at,source_url,requested_url,match_status]=row;
       const [seller,country]=index.profiles[supplier_id];
       const text=normalize([name,brand,sku,mpn,gtin,variant,seller,country,pid].join(' '));
-      return {supplier_id,pid,name,sku,seller,country,text,price:{amount,amount_max,currency,tax},
+      return {supplier_id,pid,match_status,name,sku,seller,country,text,price:{amount,amount_max,currency,tax},
         availability:{status},observed_at,expires_at,source_url,requested_url};
     });
   }
@@ -50,8 +50,12 @@
     source.append(link(o.seller,'/suppliers/?supplier='+encodeURIComponent(o.supplier_id)),
       ' · '+o.country+(o.sku?' · SKU '+o.sku:''));
     name.append(source);
-    if(o.pid && category)name.append(button('View part '+o.pid,()=>window.showDetail(o.pid,category)));
-    else name.append(make('small',o.pid?'Catalog part unavailable · '+o.pid:'No reviewed part match'));
+    if(o.pid && category){
+      name.append(button('View part '+o.pid,()=>window.showDetail(o.pid,category)));
+      if(o.match_status==='catalog_new')name.append(make('small','Supplier-listed part · Specifications unverified'));
+      if(o.match_status==='catalog_exact')name.append(make('small','Automatic catalog match'));
+    }
+    else name.append(make('small',o.pid?'Catalog part unavailable · '+o.pid:'No catalog match'));
     terms.append(make('strong',api.format(api.convert(o.price,'original'))),
       make('p',api.stock(o)),make('small','VAT '+o.price.tax+' · Observed '+new Date(o.observed_at).toISOString().slice(0,10)));
     item.append(name,terms);
@@ -108,7 +112,7 @@
         const size=parts.length?3:10;
         const end=Math.min(offset+size,visible.length);
         status.textContent=visible.length.toLocaleString()+' supplier listing'+(visible.length===1?'':'s')+
-          (mode!=='all'?' · reviewed matches only':'');
+          (mode!=='all'?' · catalog matches only':'');
         results.replaceChildren(...visible.slice(offset,end).map(o=>card(o,categories.get(o.pid))));
         if(matches.length&&!visible.length)
           results.append(make('p','No listings match these filters. Try another supplier country or clear In stock.'));

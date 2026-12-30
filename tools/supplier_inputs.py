@@ -104,13 +104,15 @@ def build_supplier_search(directory):
     for offer in offers['offers']:
         identity, price = offer['identity'], offer['price']
         # A supplier SKU is scoped to one store. Never use it to assign a catalog ID.
-        reviewed = offer.get('part_id') if offer.get('match_status') == 'reviewed' else None
+        status = offer.get('match_status')
+        linked = offer.get('part_id') if status in ('reviewed', 'catalog_exact', 'catalog_new') else None
         listings.append([
-            offer['supplier_id'], reviewed, identity['name'], identity.get('manufacturer'),
+            offer['supplier_id'], linked, identity['name'], identity.get('manufacturer'),
             identity.get('sku'), identity.get('mpn'), identity.get('gtin'), identity.get('variant'),
             price.get('amount'), price.get('amount_max'), price.get('currency'), price['tax'],
             offer.get('availability', {}).get('status', 'unknown'), offer['observed_at'], offer['expires_at'],
             offer['source_url'], offer.get('requested_url') if offer['supplier_id']=='SUP-DE-FPV24' else None,
+            status if linked else None,
         ])
     content = json.dumps(dict(schema=1, profiles=profiles, listings=listings),
                          ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode()

@@ -106,6 +106,8 @@
       ${original && !converted?'<p>Conversion unavailable; original price shown.</p>':''}
       <p>${escape(stock(offer))} · VAT ${escape(offer.price.tax)} · Dispatch location ${escape(offer.ships_from?.join(', ') || 'not reported')}</p>
       <p>Observed ${escape(offer.observed_at)}${offer.availability.lead_time_days==null?' · Lead time not provided':` · Lead time ${escape(offer.availability.lead_time_days)} days`}</p>
+      ${offer.match_status==='catalog_new'?'<p>Supplier-listed part · Specifications unverified</p>':''}
+      ${offer.match_status==='catalog_exact'?'<p>Automatic catalog match</p>':''}
       ${!offer.part_id?'<p>Component match awaiting review.</p>':''}
       <a href="${escape(source)}" target="_blank" rel="noopener noreferrer">View supplier listing</a>
       <small>Supplier-reported observation · shipping charges may apply.</small></article>`;
@@ -117,7 +119,7 @@
     try {
       const data=await load();
       if(element.dataset.supplierPart!==(partId || ''))return;
-      const offers=data.offers.offers.filter(o=>o.match_status==='reviewed' && o.part_id===partId && partId);
+      const offers=data.offers.offers.filter(o=>['reviewed','catalog_exact','catalog_new'].includes(o.match_status) && o.part_id===partId && partId);
       function render() {
         const currency=currencyChoice();
         element.innerHTML='<h3>Supplier offers</h3>'+currencyControl(data.fx,currency)
