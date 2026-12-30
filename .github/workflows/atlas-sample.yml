@@ -1,0 +1,37 @@
+name: Refresh Atlas public count grids
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: atlas-public-samples
+  cancel-in-progress: false
+jobs:
+  refresh:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Collect independent public aggregates
+        run: |
+          curl -fsS --max-time 15 https://raw.githubusercontent.com/DroneWuKong/droneclear_Forge/atlas-samples/traffic.json -o previous-atlas.json || true
+          node tools/atlas-sample.mjs
+      - name: Update the data branch only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/contents/traffic.json"
+          sha=$(gh api "$endpoint?ref=atlas-samples" --jq .sha)
+          gh api -X PUT "$endpoint" -f branch=atlas-samples -f sha="$sha" \
+            -f message="Update regional traffic counts" -f content="$(base64 -w0 traffic.json)" --silent
