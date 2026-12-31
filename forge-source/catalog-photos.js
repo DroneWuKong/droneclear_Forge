@@ -98,8 +98,20 @@
       img.onclick = () => scale(zoom===1?2:1);
       stage.replaceChildren(img);
       count.textContent = (index+1)+' / '+photos.length;
-      const label = item.caption || {catalog:'Catalog image · identity unconfirmed',listing:'Matching product listing',reviewed:'Reviewed aircraft image'}[item.scope];
+      const label = item.caption || item.label || {catalog:'Catalog image · identity unconfirmed',listing:'Matching product listing',reviewed:'Reviewed aircraft image'}[item.scope];
       caption.textContent = [label,photo.w+' × '+photo.h,'Checked '+photo.checked].join(' · ');
+      if (item.credit) {
+        const {author,license,url} = item.credit;
+        caption.append(document.createElement('br'), author+' · Wikimedia Commons · ');
+        if (https(url)) {
+          const link = document.createElement('a');
+          link.href = url;
+          link.textContent = license;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          caption.append(link);
+        } else caption.append(license);
+      }
       scale(1);
     }
     dlg.addEventListener('keydown', e => {
@@ -143,7 +155,7 @@
         show(this,Number(target.dataset.index));
       }) : document.createElement('span');
       target.className='photo-frame';
-      const note = entry.caption || (entry.scope==='catalog' ? 'Catalog image · identity unconfirmed' : '');
+      const note = entry.caption || entry.label || (entry.scope==='catalog' ? 'Catalog image · identity unconfirmed' : '');
       if (note) target.title = note;
       const badge = document.createElement('span');
       badge.className='photo-badge';
@@ -152,6 +164,9 @@
         if (!photos[i]) return fallback();
         target.dataset.index = i;
         const img = image(photos[i],interactive?name:'',mode!=='detail');
+        if (entry.credit) {
+          img.title = [entry.credit.author,'Wikimedia Commons',entry.credit.license].join(' · ');
+        }
         img.onerror = () => { if (target.contains(img)) display(i+1); };
         target.replaceChildren(img);
         if (interactive) target.append(badge);

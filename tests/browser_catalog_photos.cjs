@@ -8,10 +8,19 @@ const live = process.argv.includes('--live'), network = live || process.argv.inc
 const forge='https://uas-forge.com',patterns='https://uas-patterns.com';
 const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
+const samples = new Map([
+  ['part:ANT-AI-E02E66446802628F', /Merchant image for this variant/],
+  ['part:ANT-AI-3B7FB2BF454C88AF', /Merchant image for this variant/],
+  ['part:BAT-1027', /another supplier/],
+  ['model:DM-0011', /Gervaisjc.*Wikimedia Commons.*CC BY-SA 4.0/],
+  ['model:MDL-2202', /Reviewed aircraft image/]
+]);
+const records = new Map();
 for (const key of ['parts','aircraft']) {
   const data=JSON.parse(fs.readFileSync(path.join(__dirname,'../forge-source/photos-'+key+'.json')));
-  for (const id of ['part:'+target,'model:MDL-2003',...Object.keys(data.entries).filter(k=>k.startsWith('patterns:'))]) {
-    for (const photo of data.entries[id]?.photos || []) approved.add(photo.url);
+  for (const id of ['part:'+target,'model:MDL-2003',...samples.keys(),...Object.keys(data.entries).filter(k=>k.startsWith('patterns:'))]) {
+    if (data.entries[id]) records.set(id,data.entries[id]);
+    for (const photo of data.entries[id]?.photos || []) approved.add(new URL(photo.url).href);
   }
 }
 async function run(browser,width) {
@@ -74,6 +83,26 @@ async function run(browser,width) {
     assert(await page.isVisible('#detail-title'));
     await page.keyboard.press('Escape');
     console.log(width,'PASS Browse full-size view, zoom, next, previous, source and focus return');
+    for (const [key,label] of samples) {
+      const [kind,id]=key.split(':');
+      const row=records.get(key);
+      await goto(forge+'/dossier/?'+(kind==='part'?'component':'platform')+'='+id);
+      await page.locator('main catalog-photo button').click();
+      await viewer.waitFor();
+      const image=viewer.locator('img');
+      await image.evaluate(img=>img.decode());
+      assert.equal(await image.getAttribute('src'),row.photos[0].url);
+      assert.match(await viewer.innerText(),label);
+      assert.equal(await viewer.getByText('View source',{exact:false}).getAttribute('href'),row.source);
+      if (row.credit) {
+        assert.equal(await viewer.getByText(row.credit.license).getAttribute('href'),row.credit.url);
+      }
+      assert.ok(await viewer.evaluate(n=>n.scrollWidth<=n.clientWidth+1 && n.scrollHeight<=n.clientHeight+1));
+      await shot(id);
+      await viewer.getByLabel('Close photo viewer').click();
+      await viewer.waitFor({state:'detached'});
+    }
+    console.log(width,'PASS variant IDs, alternate supplier, license and aircraft dossiers');
     await goto(forge+'/builder/');
     await page.waitForSelector('.part-details');
     await page.fill('#search',target);

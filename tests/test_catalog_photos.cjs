@@ -4,7 +4,7 @@ const parts = require('../forge-source/photos-parts.json');
 const aircraft = require('../forge-source/photos-aircraft.json');
 
 test('photo references have provenance, dimensions and one owner per component image',()=>{
-  const owners=new Set();
+  const owners=new Map();
   for (const index of [parts,aircraft]) {
     assert.equal(index.schema,1);
     for (const [key,row] of Object.entries(index.entries)) {
@@ -12,7 +12,20 @@ test('photo references have provenance, dimensions and one owner per component i
       assert.ok(row.name && typeof row.make==='string');
       assert.ok(['catalog','listing','reviewed'].includes(row.scope));
       assert.ok(row.photos.length>=1 && row.photos.length<=6);
-      if(index===parts)assert.equal(row.listing,row.source);
+      if (index===parts) {
+        assert.equal(new URL(row.listing).protocol,'https:');
+        if (!row.method) assert.equal(row.listing,row.source);
+        if (row.method==='variant') {
+          assert.equal(row.listing,row.source);
+          assert.match(new URL(row.source).searchParams.get('variant'),/^\d+$/);
+        }
+        if (row.method==='options') assert.match(row.caption,/unconfirmed/);
+      }
+      if (row.credit) {
+        assert.equal(new URL(row.source).hostname,'commons.wikimedia.org');
+        assert.ok(row.credit.author && row.credit.license);
+        if(row.credit.url) assert.equal(new URL(row.credit.url).protocol,'https:');
+      }
       for(const url of [row.source,...row.photos.map(p=>p.url)]){
         const u=new URL(url);
         assert.equal(u.protocol,'https:');
@@ -24,8 +37,17 @@ test('photo references have provenance, dimensions and one owner per component i
         assert.match(photo.checked,/^\d{4}-\d{2}-\d{2}$/);
         assert.match(photo.sha256,/^[a-f0-9]{64}$/);
         if(index===parts){
-          assert.ok(!owners.has(photo.sha256),key);
-          owners.add(photo.sha256);
+          let owner=key;
+          if (row.method==='alias') {
+            const u=new URL(row.listing);
+            assert.equal(u.hostname,'www.getfpv.com');
+            assert.equal(u.search,'');
+            const slug=u.pathname.split('/').pop();
+            assert.match(slug,/^.{8,}\.html$/);
+            owner=JSON.stringify([row.name,row.make,slug]);
+          }
+          if (owners.has(photo.sha256)) assert.equal(owners.get(photo.sha256),owner,key);
+          owners.set(photo.sha256,owner);
         }
       }
     }
@@ -38,4 +60,15 @@ test('reviewed alias IDs point to specific images and identify illustrative mate
   assert.match(aircraft.entries['patterns:modalai-seeker'].caption,/unconfirmed/);
   assert.equal(parts.entries['part:MTR-1023-K1155'],undefined);
   assert.equal(parts.entries['part:ANT-EU-DB9FF9A122FC16FC'].photos.length,3);
+});
+
+test('supplier variant IDs, alternate listings, and source credits survive publication',()=>{
+  const short=parts.entries['part:ANT-AI-E02E66446802628F'];
+  const long=parts.entries['part:ANT-AI-3B7FB2BF454C88AF'];
+  assert.equal(short.method,'variant');
+  assert.equal(long.method,'variant');
+  assert.notEqual(short.photos[0].sha256,long.photos[0].sha256);
+  assert.notEqual(short.listing,long.listing);
+  assert.equal(parts.entries['part:BAT-1027'].method,'alternate');
+  assert.equal(aircraft.entries['model:DM-0011'].credit.license,'CC BY-SA 4.0');
 });
