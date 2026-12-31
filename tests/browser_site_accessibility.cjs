@@ -75,9 +75,7 @@ const types = {'.html':'text/html','.js':'text/javascript','.json':'application/
     assert.equal(await page.locator('.browse-item-build').first().textContent(),'Start build with this part');
     await go('/browse/?category=flight_controllers');
     await page.locator('.ndaa-pill[data-ndaa="ndaa"]').click();
-    const part = await page.locator('.browse-item-name').first().textContent();
-    const slug = part.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
-    const flags = Array.from({length:5},(_,i)=>({id:'fixture-'+i,component_id:slug,title:'Matched fixture '+i,severity:'high',flag_type:'compliance',detail:'Synthetic evidence only'}));
+    const flags = Array.from({length:5},(_,i)=>({id:'fixture-'+i,component_id:'FIXTURE-001',component_namespace:'forge',title:'Matched fixture '+i,severity:'high',flag_type:'compliance',detail:'Synthetic evidence only'}));
     flags.push(...Array.from({length:3},(_,i)=>({id:'category-'+i,component_id:'flight_controllers',title:'Category fixture '+i,severity:'critical',flag_type:'supply_chain_risk'})));
     flagFixture = {status:200,hold:true,body:{data:{flags,generated_at:new Date().toISOString()}}};
     await go('/browse/?category=flight_controllers'); await page.locator('.browse-item-name').first().click();

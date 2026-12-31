@@ -11,12 +11,9 @@ const receivers = [
 ];
 
 function screen(row) {
-  const evidence = row.ndaa_evidence;
-  const usable = evidence && /^https?:\/\//i.test(evidence.source_url || '') &&
-    ['scope','configuration'].every(k => typeof evidence[k] === 'string' && evidence[k].trim()) &&
-    typeof evidence.reviewed_at === 'string' && Number.isFinite(Date.parse(evidence.reviewed_at)) &&
-    Date.parse(evidence.reviewed_at) <= Date.now() && !String(row.ndaa_evidence_status).startsWith('unknown');
-  const flag = usable ? screening.flag(row,'ndaa_compliant') : null;
+  const assessment = screening.assess(row);
+  if (assessment.conflict) row.ndaa_conflict = true;
+  const flag = assessment.result;
   row.ndaa_compliant = flag;
   if (row.compliance && typeof row.compliance === 'object') {
     row.compliance.ndaa_compliant = flag;

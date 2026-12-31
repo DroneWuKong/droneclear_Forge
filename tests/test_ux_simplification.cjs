@@ -34,7 +34,7 @@ test('current build preserves selected IDs, deduplicates, and safely handles cor
 test('Cost renderer excludes quote/range prices, preserves zero, and labels partial totals',()=>{
  const html=fs.readFileSync('forge-source/cost.html','utf8');
  const source=html.slice(html.indexOf('        function resolveBOM('),html.indexOf('        async function init()'));
- const elements={};const context=vm.createContext({ForgeBuilderValues:values,ESC:s=>String(s),SLOT_LABELS:{},SLOT_COLORS:{},allParts:{a:{pid:'a',name:'A',approx_price:'$100–200'},b:{pid:'b',name:'B',approx_price:0,weight_g:0},c:{pid:'c',name:'C',approx_price:12,weight_g:5}},selectedBuild:{relations:{parts:['a','b','c','missing']}},document:{getElementById:id=>elements[id]??={innerHTML:''}}});
+ const elements={};const context=vm.createContext({CatalogScreening:require('../forge-source/catalog-screening.js'),ForgeBuilderValues:values,ESC:s=>String(s),SLOT_LABELS:{},SLOT_COLORS:{},allParts:{a:{pid:'a',name:'A',approx_price:'$100–200'},b:{pid:'b',name:'B',approx_price:0,weight_g:0},c:{pid:'c',name:'C',approx_price:12,weight_g:5}},selectedBuild:{relations:{parts:['a','b','c','missing']}},document:{getElementById:id=>elements[id]??={innerHTML:''}}});
  vm.runInContext(source+'\nrenderBOM();',context);
  assert.match(elements['cost-gauges'].innerHTML,/Known cost/);assert.match(elements['cost-gauges'].innerHTML,/2 prices unavailable/);assert.match(elements['cost-gauges'].innerHTML,/\$12/);
  assert.match(elements['bom-output'].innerHTML,/\$0\.00/);assert.match(elements['bom-output'].innerHTML,/Known totals/);assert.doesNotMatch(elements['bom-output'].innerHTML,/NaN/);

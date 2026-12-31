@@ -49,17 +49,19 @@
       && convert(a.price,currency,fx,now).currency===convert(b.price,currency,fx,now).currency);
   }
   let promise;
-  async function load() {
+  async function load({refresh=false}={}) {
+    if (refresh) promise=null;
     if (!promise) promise=(async()=>{
       const base='/data/suppliers/';
-      const response=await fetch(base+'manifest.v1.json',{cache:'no-cache'});
+      const signal=AbortSignal.timeout(30000);
+      const response=await fetch(base+'manifest.v1.json',{cache:'no-cache',signal});
       if(!response.ok) throw new Error('Supplier data unavailable');
       const manifest=await response.json();
       if(manifest.schema!=='forge.supplier-manifest.v1')throw new Error('Unsupported supplier data');
       const result={};
       await Promise.all(['suppliers','offers','changes','fx','health'].map(async name=>{
         const file=name+'.v1.json';
-        const r=await fetch(base+file,{cache:'no-cache'}); if(!r.ok)throw new Error('Incomplete supplier data');
+        const r=await fetch(base+file,{cache:'no-cache',signal}); if(!r.ok)throw new Error('Incomplete supplier data');
         const bytes=await r.arrayBuffer();
         const hash=[...new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))].map(x=>x.toString(16).padStart(2,'0')).join('');
         if(hash!==manifest.files[file])throw new Error('Supplier update is incomplete; retry shortly');

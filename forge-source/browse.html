@@ -366,6 +366,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 </div>
 
 <script src="/static/data-freshness.js"></script>
+<script src="/static/part-research.js"></script>
+<script src="/static/catalog-screening.js"></script>
 <script src="/static/builder-values.js"></script>
 <script>
 (function() {
@@ -464,11 +466,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 
     let allCategories = [];
     let allComponents = {};
-    let pieFlags = [];      // all PIE flags
-    let pieStatus = 'loading';
-    let pieDate = null;
-    let pieByCat = {};      // category slug → flags[]
-    let pieByComp = {};     // component_id slug → flags[]
+    let pieStatus = 'loading', pieDate = null, pieCount = 0, resolveResearch = PartResearch.index([]);
     let navStack = []; // [{view, title, crumb}]
     let currentParts = [];
     let currentCat = null;
@@ -520,37 +518,13 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
 
     let detailPart = null, detailCategory = null;
     async function loadPieFlags() {
-            try {
-                const pieRes = await fetch('/api/data?type=flags', {signal: AbortSignal.timeout(10000)});
-                if (!pieRes.ok) throw new Error('PIE flags unavailable');
-                const raw = await pieRes.json();
-                const dataset = raw?.data ?? raw;
-                pieFlags = Array.isArray(dataset) ? dataset : dataset?.flags;
-                if (!Array.isArray(pieFlags) || pieFlags.some(f => !f || typeof f !== 'object' || Array.isArray(f) || ['component_id','title','detail','last_verified_at'].some(key => f[key] != null && typeof f[key] !== 'string'))) throw new Error('Invalid flag dataset');
-                const rawDate = dataset?.meta?.generated_at || dataset?.generated_at || raw?.meta?.generated_at || raw?.generated_at;
-                const freshness = window.DataFreshness?.inspect({generated_at: rawDate});
-                pieDate = freshness?.generated_at || null;
-                pieStatus = freshness?.status === 'fresh' ? 'current' : freshness?.status === 'stale' ? 'stale' : freshness?.status === 'invalid-future' ? 'unavailable' : 'unversioned';
-                if (pieStatus === 'unavailable') throw new Error('Invalid future dataset date');
-                // Build lookup indexes
-                const CAT_SLUGS = new Set(Object.keys(catIcons));
-                for (const f of pieFlags) {
-                    const cid = f.component_id;
-                    if (!cid) continue;
-                    if (CAT_SLUGS.has(cid)) {
-                        if (!pieByCat[cid]) pieByCat[cid] = [];
-                        pieByCat[cid].push(f);
-                    } else {
-                        if (!pieByComp[cid]) pieByComp[cid] = [];
-                        pieByComp[cid].push(f);
-                    }
-                }
-            } catch(e) { pieFlags = []; pieByCat = {}; pieByComp = {}; pieStatus = 'unavailable'; }
-
+        const catalog = await window.__forgeAdapterReady;
+        ({status:pieStatus, date:pieDate, count:pieCount, resolve:resolveResearch} =
+            await PartResearch.load(fetch, Object.values(catalog?.components || {}).flat()));
         const region = modalContent.querySelector('.pie-flags');
         if (region && detailPart && modal.classList.contains('open')) {
             const updated = document.createElement('template');
-            updated.innerHTML = renderPieFlags(getPieFlags(detailCategory, detailPart.name || '', detailPart.manufacturer || '', detailPart.ndaa_compliant));
+            updated.innerHTML = renderPieFlags(resolveResearch(detailPart, detailCategory).shown);
             region.innerHTML = updated.content.firstElementChild.innerHTML;
         }
     }
@@ -589,6 +563,12 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         if (!res.ok) throw new Error('Category unavailable');
         const data = await res.json();
         const parts = data.filter(p => typeof p?.pid === 'string' && p.pid.trim()).map(p => ({ ...p, ...(p.schema_data || {}), category: slug }));
+        for (const part of parts) {
+            const assessment = CatalogScreening.assess(part);
+            if (assessment.conflict) part.ndaa_conflict = true;
+            part.ndaa_compliant = assessment.result;
+            if (part.compliance && typeof part.compliance === 'object') part.compliance.ndaa_compliant = assessment.result;
+        }
         allComponents[slug] = parts;
         return parts;
     }
@@ -1404,56 +1384,10 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
     }
 
     // ── PIE flag lookup ──
-    function getPieFlags(category, partName, manufacturer, ndaaCompliant) {
-        const results = [];
-        const seen = new Set();
-
-        // Helper: slugify text for matching
-        const slug = t => (t||'').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g,'');
-
-        const partSlug = slug(partName);
-        const mfrSlug = slug(manufacturer);
-
-        // 1. Exact component_id match against part name or manufacturer slug
-        for (const [cid, flist] of Object.entries(pieByComp)) {
-            const cidClean = cid.replace(/[()]/g,'').replace(/\s/g,'-').toLowerCase();
-            if (cidClean && ((partSlug && (partSlug.includes(cidClean) || cidClean.includes(partSlug.split('-')[0]))) ||
-                (mfrSlug && (mfrSlug.includes(cidClean) || cidClean.includes(mfrSlug.split('-')[0]))))) {
-                for (const f of flist) {
-                    if (!seen.has(f.id)) { seen.add(f.id); results.push(f); }
-                }
-            }
-        }
-
-        // 2. Category-level flags (max 2 most severe, skip pure info)
-        const catFlags = (pieByCat[category] || [])
-            .filter(f => f.severity !== 'info' && 
-                         ['diversion_risk','supply_constraint','supply_chain_risk','grayzone','compliance'].includes(f.flag_type))
-            .sort((a,b) => {
-                const ord = {critical:0,high:1,warning:2,info:3};
-                return (ord[a.severity]??3) - (ord[b.severity]??3);
-            })
-            .slice(0, 2);
-        for (const f of catFlags) {
-            if (!seen.has(f.id)) { seen.add(f.id); results.push(f); }
-        }
-
-        // Sort: critical first, then by type priority
-        const typeOrd = {diversion_risk:0,grayzone:1,supply_constraint:2,supply_chain_risk:3,compliance:4};
-        const sevOrd = {critical:0,high:1,warning:2,info:3};
-        results.sort((a,b) => {
-            const sd = (sevOrd[a.severity]??3) - (sevOrd[b.severity]??3);
-            if (sd !== 0) return sd;
-            return (typeOrd[a.flag_type]??9) - (typeOrd[b.flag_type]??9);
-        });
-
-        return results.slice(0, 4); // cap at 4 flags per part
-    }
-
     function renderPieFlags(flags) {
         const coverage = pieStatus === 'loading' ? 'Research flags loading' : pieStatus === 'unavailable' ? 'Current research flags unavailable' : pieStatus === 'stale' ? `Historical flags ${esc(pieDate)}; current coverage unverified` : pieStatus === 'current' ? `Loaded dataset dated ${esc(pieDate)}; coverage depends on matching filters` : 'Observation date not documented; current coverage unverified';
         const heading = '<div class="pie-flags-header">Matched research flags · up to 4 shown; category matches limited to 2 non-info flags</div>';
-        const status = `<p>${coverage}</p><p>${pieFlags.length} loaded records · Source: <a href="/api/data?type=flags">PIE flag dataset</a></p>`;
+        const status = `<p>${coverage}</p><p>${pieCount} loaded records · Source: <a href="/api/data?type=flags">PIE flag dataset</a></p>`;
         if (!flags.length) {
             const empty = pieStatus === 'loading' ? 'Matching will update when the dataset loads.' : pieStatus === 'unavailable' ? 'Flag coverage cannot be evaluated until a valid dataset is available.' : 'No matching flags in the loaded dataset. This does not establish that a part is risk-free.';
             return `<section class="pie-flags" aria-label="Research flag coverage" aria-live="polite">${heading}${status}<p>${empty}</p></section>`;
@@ -1465,13 +1399,13 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         };
         const items = flags.map(f => {
             const icon = TYPE_ICON[f.flag_type] || '●';
-            const sev = f.severity || 'info';
+            const sev = f.scope === 'Part' && ['critical','warning','high'].includes(f.severity) ? f.severity : 'info';
             const detail = esc((f.detail||'').slice(0,160)) + ((f.detail||'').length > 160 ? '…' : '');
-            const observed = typeof f.last_verified_at === 'string' && Number.isFinite(Date.parse(f.last_verified_at)) ? esc(f.last_verified_at) : 'Observation date not documented';
+            const observed = typeof f.observed_at === 'string' && Number.isFinite(Date.parse(f.observed_at)) ? 'Observed '+esc(f.observed_at) : 'Observation date not documented';
             return `<div class="pie-flag ${sev}">
                 <div class="pie-flag-title">${icon} ${esc(f.title||'')}</div>
                 ${detail ? `<div class="pie-flag-detail">${detail}</div>` : ''}
-                <p>${observed}</p>
+                <p>${esc(f.scope)} · ${esc(f.reason)} · <a href="${esc(f.record)}" rel="noreferrer">Patterns record</a></p><p>${observed}</p>
             </div>`;
         }).join('');
         return `<section class="pie-flags" aria-label="Research flag coverage" aria-live="polite">${heading}${status}${items}</section>`;
@@ -1657,8 +1591,8 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             ${tagsHtml}
             ${dossierHtml}
             ${handbookHtml}
-            ${p.ndaa_note ? `<div style="margin-top:10px;padding:8px 10px;background:rgba(245,158,11,.06);border:1px solid rgba(245,158,11,.2);border-radius:6px;font-size:11px;color:var(--text-dim)">${p.ndaa_note}</div>` : ''}
-            ${renderPieFlags(getPieFlags(category, p.name||'', p.manufacturer||'', p.ndaa_compliant))}
+            <p class="assessment" style="overflow-wrap:anywhere;margin:12px 0">${esc(CatalogScreening.assess(p).summary)}</p>
+            ${renderPieFlags(resolveResearch(p, category).shown)}
             ${sourceFooterHtml}
             <section id="browse-supplier-offers" aria-label="Supplier offers"></section>
         `;

@@ -2288,6 +2288,7 @@ def sync_handbook_data(data_ref=None):
 
     # Assembly time and pinned parts input do not pretend every reference row is new.
     forge_db.setdefault('meta', {})['parts_input_revision'] = release['patterns_revision']
+    forge_db['meta']['upstream_category_rows'] = parts_db_component_total
     forge_db['meta']['assembly_source'] = 'Pinned upstream parts plus retained local reference records'
     forge_db['meta']['assembly_at'] = datetime.now(timezone.utc).isoformat()
     forge_db['meta']['base_reference_updated_at'] = forge_db['meta'].pop('last_updated', None)

@@ -1,9 +1,9 @@
 /* Builder values and exports: keep quoted/range prices distinct from known amounts. */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(typeof module === 'object' && module.exports ? require('./catalog-screening.js') : root.CatalogScreening);
   if (typeof module === 'object' && module.exports) module.exports = api;
   root.ForgeBuilderValues = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (screening) {
   'use strict';
   function finiteAmount(value) {
     if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
@@ -75,7 +75,7 @@
     const items = build.map(item => {
       const part = byPid.get(item.pid);
       const value = price(part);
-      return { pid: item.pid, name: part?.name || item.name || item.pid, cat: part?._cat || item.cat || '', qty:Number.isInteger(item.qty)&&item.qty>0?item.qty:1, price: value.amount, priceNote: value.note, weight: weight(part), weightNote:weightNote(part) };
+      return { assessment:screening?.assess(part), pid: item.pid, name: part?.name || item.name || item.pid, cat: part?._cat || item.cat || '', qty:Number.isInteger(item.qty)&&item.qty>0?item.qty:1, price: value.amount, priceNote: value.note, weight: weight(part), weightNote:weightNote(part) };
     });
     return matchHosts(items, pid=>byPid.get(pid));
   }
@@ -116,7 +116,11 @@
       return total;
     }, { price: 0, weight: 0, unknownPrices: 0, unknownWeights: 0 });
   }
-  const csvCell = value => '"' + String(value ?? '').replace(/"/g, '""') + '"';
+  function csvCell(value) {
+    let text = String(value ?? '');
+    if (/^[\s\u0000-\u001f]*[=+@\-＝＋＠－]|^[\t\r\n]/u.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
   function csv(items) {
     const total = totals(items);
     // Match the catalog's milligram precision without adding thousands separators.
@@ -128,6 +132,11 @@
       ...items.map(item => [item.pid, item.name, item.cat, item.price, item.weight, item.priceNote, item.weightNote || (item.weight == null ? 'Weight unavailable' : ''), item.qty || 1]),
       ['', '', total.unknownPrices || total.unknownWeights ? 'KNOWN TOTAL' : 'TOTAL', total.price.toFixed(2), grams, total.unknownPrices ? `${total.unknownPrices} part prices excluded` : '', total.unknownWeights ? `${total.unknownWeights} part weights excluded` : '', ''],
     ];
+    if (items.some(row=>row.assessment)) {
+      cells[0].push('NDAA_screening','Assessment_source','Scope','Configuration','Reviewed_at','Needed');
+      items.forEach(({assessment:a},i)=>cells[i+1].push(a?.label||'Unknown',a?.source,a?.scope,a?.configuration,a?.date,a?.missing.join(', ')));
+      cells.at(-1).push('','','','','','');
+    }
     return cells.map(row => row.map(csvCell).join(',')).join('\r\n');
   }
   function encode(pids) {
@@ -170,5 +179,5 @@
     for(const row of rows){if(seen.has(row.pid))continue;seen.add(row.pid);const slot=typeof row.cat==='string'?row.cat:'selected_parts';(relations[slot] ||= []).push(row.pid);}
     return {pid:'__current_build__',name:'My current build',relations};
   }
-  return { encodeItems, decodeItems, currentBuildModel, finiteAmount, price, weight, weightNote, normalize, rows, matchHosts, totals, csv, encode, decode };
+  return { csvCell, encodeItems, decodeItems, currentBuildModel, finiteAmount, price, weight, weightNote, normalize, rows, matchHosts, totals, csv, encode, decode };
 });
