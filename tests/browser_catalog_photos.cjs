@@ -9,6 +9,9 @@ const forge='https://uas-forge.com',patterns='https://uas-patterns.com';
 const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
 const samples = new Map([
+  ['part:MTR-1023-K1155', /Supplier listing for this option/],
+  ['part:CAM-1239', /Shared product photo/],
+  ['model:MDL-2014', /XAG P100 Pro shown/],
   ['part:CTX-AI-8EEEBD2CDFCD4247', /Merchant photo shared across options/],
   ['part:SENS-0032', /separate supplier source/],
   ['model:MDL-2007', /Reviewed aircraft image/],
@@ -90,7 +93,7 @@ async function run(browser,width) {
       const [kind,id]=key.split(':');
       const row=records.get(key);
       await goto(forge+'/dossier/?'+(kind==='part'?'component':'platform')+'='+id);
-      if (row.method==='shared_variant') {
+      if (['shared_variant','dedicated','cross_listing'].includes(row.method)) {
         const frame=page.locator('main catalog-photo button');
         await frame.waitFor();
         assert.equal(await frame.getAttribute('aria-description'),row.caption);
@@ -110,6 +113,18 @@ async function run(browser,width) {
       await shot(id);
       await viewer.getByLabel('Close photo viewer').click();
       await viewer.waitFor({state:'detached'});
+      if (row.method==='dedicated') {
+        const wrong = await page.locator('main catalog-photo').evaluate(async el => {
+          const copy=el.cloneNode(false);
+          copy.dataset.option='different option';
+          el.after(copy);
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const rejected=!!copy.querySelector('.photo-missing') && !copy.querySelector('img');
+          copy.remove();
+          return rejected;
+        });
+        assert.ok(wrong,'A changed option must lose the reviewed photo');
+      }
     }
     console.log(width,'PASS variant IDs, alternate supplier, license and aircraft dossiers');
     await goto(forge+'/builder/');
@@ -118,7 +133,7 @@ async function run(browser,width) {
     await page.locator('[data-pid="'+target+'"] .part-details').first().click();
     await inspect('#modal-img-ph',/Matching product listing/);
     await page.keyboard.press('Escape');
-    await page.fill('#search','MTR-1023-K1155');
+    await page.fill('#search','MTR-1023-K1500');
     await page.waitForSelector('.part-details catalog-photo .photo-missing');
     assert.equal(await page.locator('.part-details catalog-photo img').count(),0);
     console.log(width,'PASS Builder and variant isolation');
