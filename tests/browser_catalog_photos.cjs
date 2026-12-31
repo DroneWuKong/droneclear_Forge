@@ -9,6 +9,9 @@ const forge='https://uas-forge.com',patterns='https://uas-patterns.com';
 const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
 const samples = new Map([
+  ['part:FC-UA-603700-Галичина-v4', /VTX\.in\.ua.*illustrative/],
+  ['model:DM-0056', /Photo by SYPAQ/],
+  ['model:MDL-2068', /SAMS-T-MINI.*family example/],
   ['part:MTR-1023-K1155', /Supplier listing for this option/],
   ['part:CAM-1239', /Shared product photo/],
   ['model:MDL-2014', /XAG P100 Pro shown/],

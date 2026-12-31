@@ -18,7 +18,16 @@ test('photo references have provenance, dimensions and one owner per component i
           assert.notEqual(key,'part:'+row.catalog_variant.parent);
           assert.match(row.caption,/illustrative/);
         }
-        if (row.method==='independent') {
+        if (row.method==='directory') {
+          assert.equal(row.listing,'');
+          assert.ok(row.make);
+          const source=new URL(row.source);
+          assert.equal(source.host,'vtx.in.ua');
+          assert.match(source.pathname,/^\/(ua|r|v)cat\/$/);
+          assert.ok(source.searchParams.get('s'));
+          assert.match(row.caption,/VTX\.in\.ua.*illustrative/);
+          assert.ok(row.photos.every(p=>p.url.startsWith(source.origin+source.pathname+'pic/')));
+        } else if (row.method==='independent') {
           assert.equal(row.listing,'');
           assert.ok(row.make);
           assert.match(row.label,/separate supplier/);
