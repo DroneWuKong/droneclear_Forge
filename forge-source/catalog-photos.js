@@ -156,7 +156,14 @@
       }) : document.createElement('span');
       target.className='photo-frame';
       const note = entry.caption || entry.label || (entry.scope==='catalog' ? 'Catalog image · identity unconfirmed' : '');
-      if (note) target.title = note;
+      if (note) {
+        target.title = note;
+        if (interactive) target.setAttribute('aria-description',note);
+        else if (entry.caption) {
+          target.setAttribute('role','img');
+          target.setAttribute('aria-label',name+' · '+entry.caption);
+        }
+      }
       const badge = document.createElement('span');
       badge.className='photo-badge';
       badge.textContent = photos.length>1 ? 'View '+photos.length+' photos' : 'Enlarge';

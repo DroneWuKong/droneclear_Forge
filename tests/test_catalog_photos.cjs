@@ -13,13 +13,17 @@ test('photo references have provenance, dimensions and one owner per component i
       assert.ok(['catalog','listing','reviewed'].includes(row.scope));
       assert.ok(row.photos.length>=1 && row.photos.length<=6);
       if (index===parts) {
-        assert.equal(new URL(row.listing).protocol,'https:');
+        if (row.method==='independent') {
+          assert.equal(row.listing,'');
+          assert.ok(row.make);
+          assert.match(row.label,/separate supplier/);
+        } else assert.equal(new URL(row.listing).protocol,'https:');
         if (!row.method) assert.equal(row.listing,row.source);
-        if (row.method==='variant') {
+        if (row.method==='variant'||row.method==='shared_variant') {
           assert.equal(row.listing,row.source);
           assert.match(new URL(row.source).searchParams.get('variant'),/^\d+$/);
         }
-        if (row.method==='options') assert.match(row.caption,/unconfirmed/);
+        if (row.method==='options'||row.method==='shared_variant') assert.match(row.caption,/unconfirmed/);
       }
       if (row.credit) {
         assert.equal(new URL(row.source).hostname,'commons.wikimedia.org');
@@ -38,6 +42,13 @@ test('photo references have provenance, dimensions and one owner per component i
         assert.match(photo.sha256,/^[a-f0-9]{64}$/);
         if(index===parts){
           let owner=key;
+          if (row.method==='shared_variant') {
+            const u=new URL(row.listing);
+            assert.deepEqual([...u.searchParams.keys()],['variant']);
+            assert.match(u.pathname,/^\/products\/[\w-]+$/);
+            assert.match(row.caption,/shared across options/);
+            owner=JSON.stringify(['merchant',u.host,u.pathname,row.make]);
+          }
           if (row.method==='alias') {
             const u=new URL(row.listing);
             assert.equal(u.hostname,'www.getfpv.com');

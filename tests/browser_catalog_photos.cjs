@@ -9,6 +9,9 @@ const forge='https://uas-forge.com',patterns='https://uas-patterns.com';
 const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
 const samples = new Map([
+  ['part:CTX-AI-8EEEBD2CDFCD4247', /Merchant photo shared across options/],
+  ['part:SENS-0032', /separate supplier source/],
+  ['model:MDL-2007', /Reviewed aircraft image/],
   ['part:ANT-AI-E02E66446802628F', /Merchant image for this variant/],
   ['part:ANT-AI-3B7FB2BF454C88AF', /Merchant image for this variant/],
   ['part:BAT-1027', /another supplier/],
@@ -87,6 +90,12 @@ async function run(browser,width) {
       const [kind,id]=key.split(':');
       const row=records.get(key);
       await goto(forge+'/dossier/?'+(kind==='part'?'component':'platform')+'='+id);
+      if (row.method==='shared_variant') {
+        const frame=page.locator('main catalog-photo button');
+        await frame.waitFor();
+        assert.equal(await frame.getAttribute('aria-description'),row.caption);
+        assert.equal(await frame.locator('.photo-note').textContent(),row.caption);
+      }
       await page.locator('main catalog-photo button').click();
       await viewer.waitFor();
       const image=viewer.locator('img');
