@@ -1192,10 +1192,7 @@ function renderGrid() {
   const specFn = CARD_SPECS[currentCat];
 
   grid.innerHTML = parts.map(p => {
-    const imgHtml = p.image_file
-      ? `<img class="img" src="${esc(p.image_file)}" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">`+
-        `<div class="img-placeholder" style="display:none"><i class="ph ph-image"></i></div>`
-      : `<div class="img-placeholder"><i class="ph ph-image"></i></div>`;
+    const imgHtml = (window.CatalogPhotos?.slot(p) || '');
     const tags = specFn ? specFn(p).filter(Boolean).map(s=>`<span class="spec-tag">${esc(String(s))}</span>`).join('') : '';
     const compat = compatMap.get(p.pid);
     const compatClass = compat?.r ? ` compat-${compat.r}` : '';
@@ -1237,19 +1234,7 @@ function openModal(pid) {
   $('modal-desc-wrap').textContent = [p.hardware_revision, p.description,
     p.catalog_variant && p.catalog_review?.weight_g?.note].filter(Boolean).join(' · ') || 'No description available.';
 
-  // Image
-  const imgPh = $('modal-img-ph');
-  imgPh.innerHTML = '';
-  if (p.image_file) {
-    const img = document.createElement('img');
-    img.id = 'modal-img';
-    img.src = p.image_file;
-    img.style.cssText = 'width:80px;height:80px;border-radius:8px;object-fit:cover;flex-shrink:0';
-    img.onerror = () => { imgPh.innerHTML = '<i class="ph ph-image" style="font-size:28px;color:var(--text-x)"></i>'; };
-    imgPh.appendChild(img);
-  } else {
-    imgPh.innerHTML = '<i class="ph ph-image" style="font-size:28px;color:var(--text-x)"></i>';
-  }
+  $('modal-img-ph').innerHTML = (window.CatalogPhotos?.slot(p,'part','detail') || '');
 
   // Specs
   const skip = new Set(['pid','category','name','manufacturer','description','link','image_file','tags','_cat','schema_data']);

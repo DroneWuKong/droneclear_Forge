@@ -489,9 +489,10 @@ _ASSET_HASH_CACHE = {}
 # An edge can return the previous screening API even under a new ?v= value.
 # Keep the original files for existing links and give the coupled review
 # scripts and stylesheet distinct paths whenever their contents change.
-_REVIEW_ASSETS = frozenset('static/' + name for name in (
+_FINGERPRINTED_ASSETS = frozenset('static/' + name for name in (
     'catalog-screening.js', 'builder-values.js', 'part-research.js', 'suppliers.js',
     'build-review.js', 'build-review-ui.js', 'build-review.css',
+    'catalog-photos.js', 'catalog-photos.css', 'platforms.js',
 ))
 
 
@@ -525,7 +526,7 @@ def add_asset_cache_busters(html):
         v = _asset_version(rel)
         if not v:
             return m.group(0)
-        if rel in _REVIEW_ASSETS:
+        if rel in _FINGERPRINTED_ASSETS:
             source = Path(BUILD_DIR, rel)
             fingerprint = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
             target = source.with_name(f'{source.stem}.{fingerprint}{source.suffix}')
@@ -2909,6 +2910,14 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
 
         supplier_digest = build_supplier_search(supplier_target)
 
+    photo_indexes = {}
+    for group in ('parts', 'aircraft'):
+        path = Path(BUILD_DIR, 'static', f'photos-{group}.json')
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        versioned = path.with_name(f'{path.stem}.{digest}.json')
+        path.rename(versioned)
+        photo_indexes[group] = '/static/' + versioned.name
+
     for src_name, dst_path in PAGES.items():
         # Both Build entry URLs use one canonical template to prevent visual drift.
         source_name = 'forge-home.html' if src_name == 'mission-control.html' else src_name
@@ -2959,6 +2968,13 @@ def build(*, offline=False, data_ref=None, data_dir=None, include_private=False)
             html = html.replace('</body>', '  <script defer src="/static/dash-brief.js?v=3"></script>\n</body>', 1)
         html = fix_nav_links(html, depth)
         html = rewrite_legacy_domains(html)
+        if src_name in {'browse.html', 'index.html', 'platforms.html', 'patterns.html',
+                        'dossier.html', 'intel.html'}:
+            photo_assets = (
+                '<link rel="stylesheet" href="/static/catalog-photos.css">\n'
+                f'<script src="/static/catalog-photos.js" data-parts="{photo_indexes["parts"]}" '
+                f'data-aircraft="{photo_indexes["aircraft"]}"></script>\n')
+            html = html.replace('<head>', '<head>\n' + photo_assets, 1)
         html = add_asset_cache_busters(html)
         validate_script_assets(html, dst_path)
 

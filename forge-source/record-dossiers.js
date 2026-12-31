@@ -627,6 +627,7 @@
         <div><div class="frd-eyebrow">Forge · Component dossier · ${escapeHtml(component._key)}</div><h1>${escapeHtml(recordName(component, 'component') || component._key)}</h1><p>${escapeHtml(component.description || 'No component description is recorded.')}</p></div>
         <div class="frd-actions">${permalinkButton()}${source ? `<a href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer">Primary/product source ↗</a>` : ''}</div>
       </header>
+      ${window.CatalogPhotos?.slot(component,'part','detail') || ''}
       <div class="frd-kpis">
         <div><span>Category</span><b>${escapeHtml(component._category || component.category || 'Unknown')}</b></div>
         <div><span>Manufacturer</span><b>${manufacturer ? `<a href="${escapeHtml(manufacturerUrl(manufacturer))}">${escapeHtml(manufacturer)}</a>` : 'Unknown'}</b></div>
@@ -675,6 +676,7 @@
         <div><div class="frd-eyebrow">Forge · Platform dossier · ${escapeHtml(platform._key)}</div><h1>${escapeHtml(recordName(platform, 'platform') || platform._key)}</h1><p>${escapeHtml(platform._description || platform.description || platform.notes || 'No platform description is recorded.')}</p></div>
         <div class="frd-actions">${permalinkButton()}${source ? `<a href="${escapeHtml(source)}" target="_blank" rel="noopener noreferrer">Manufacturer/document source ↗</a>` : ''}</div>
       </header>
+      ${window.CatalogPhotos?.slot(platform,'model','detail') || ''}
       <div class="frd-kpis">
         <div><span>Category</span><b>${escapeHtml(platform.category || 'Unknown')}</b></div>
         <div><span>Manufacturer</span><b>${manufacturer ? `<a href="${escapeHtml(manufacturerUrl(manufacturer))}">${escapeHtml(manufacturer)}</a>` : 'Unknown'}</b></div>

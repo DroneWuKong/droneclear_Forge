@@ -701,13 +701,12 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             html += `<div class="browse-empty"><i class="ph ph-magnifying-glass" style="font-size:32px;display:block;margin-bottom:8px;opacity:0.3"></i>No catalog parts match "${esc(query)}"${activeNdaa !== 'all' ? ' with current filter' : ''}</div>`;
         } else {
             for (const p of filtered.slice(0, 100)) {
-                const hasImg = p.image_file && !p.image_file.startsWith('data:');
                 const value = ForgeBuilderValues.price(p);
                 const price = value.amount == null ? esc(value.note) : '$' + value.amount.toFixed(2);
                 const catName = catLabels[p._category] || p._category;
                 html += `<div class="browse-item">
                     <div class="browse-item-img">
-                        ${hasImg ? `<img src="${p.image_file}" alt="" loading="lazy">` : `<i class="ph ${catIcons[p._category] || 'ph-cube'}"></i>`}
+                        ${(window.CatalogPhotos?.slot(p,'part','preview') || '')}
                     </div>
                     <div class="browse-item-info">
                         <button type="button" class="browse-item-name" onclick="showDetail('${p.pid}','${p._category}')">${p.name}<span class="global-search-cat-badge">${catName}</span></button>
@@ -1363,10 +1362,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         }
         const specFn = currentCat && CARD_SPECS[currentCat];
         container.innerHTML = parts.map(p => {
-            const hasImg = p.image_file && !p.image_file.startsWith('data:');
-            const imgHtml = hasImg
-                ? `<img src="${p.image_file}" alt="" loading="lazy">`
-                : `<i class="ph ${catIcons[p.category] || 'ph-cube'}"></i>`;
+            const imgHtml = (window.CatalogPhotos?.slot(p,'part','preview') || '');
             const tags = specFn
                 ? specFn(p).filter(Boolean).map(s=>`<span class="spec-tag">${esc(String(s))}</span>`).join('')
                 : '';
@@ -1419,8 +1415,6 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         detailPart = p; detailCategory = category;
 
         if (!modal.classList.contains('open')) detailOpener = document.activeElement;
-        const hasImg = p.image_file && !p.image_file.startsWith('data:');
-
         // Build specs — priority fields first, then remaining
         let specsHtml = '';
         const shownKeys = new Set();
@@ -1579,7 +1573,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             <h3>Choose a configuration</h3><small>${esc(family.catalog_review.weight_g.note)}</small>${options}</section>` : '';
         modalContent.innerHTML = `
             <button type="button" class="browse-modal-close" aria-label="Close component details" onclick="closeDetail()"><i class="ph ph-x"></i></button>
-            ${hasImg ? `<img src="${p.image_file}" alt="${p.name}">` : ''}
+            ${(window.CatalogPhotos?.slot(p,'part','detail') || '')}
             <h2 id="detail-title">${esc(p.name)}</h2>
             <div class="modal-mfr">${p.manufacturer || ''}</div>
             <div class="modal-pid">${p.pid}</div>
