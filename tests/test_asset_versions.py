@@ -24,6 +24,23 @@ class AssetVersionTests(unittest.TestCase):
     def write(self, name, text):
         (self.root / 'static' / name).write_text(text, encoding='utf-8')
 
+    def test_review_assets_change_path_even_when_cache_ignores_query_strings(self):
+        for name in ('catalog-screening.js', 'builder-values.js', 'part-research.js',
+                     'suppliers.js', 'build-review.js', 'build-review-ui.js', 'build-review.css'):
+            source = f'<script src="/static/{name}?mode=compact"></script>'
+            paths = []
+            for content in ('previous', 'current'):
+                self.write(name, content)
+                builder._ASSET_HASH_CACHE.clear()
+                html = builder.add_asset_cache_busters(source)
+                self.assertEqual(html, builder.add_asset_cache_busters(html))
+                self.assertIn('?mode=compact&amp;v=', html)
+                path = re.search(r'src="/([^?]+)', html)[1]
+                self.assertEqual((self.root / path).read_text(), content)
+                paths.append(path)
+            self.assertNotEqual(*paths)
+            self.assertEqual((self.root / paths[0]).read_text(), 'previous')
+
     def test_manual_versions_are_replaced_for_scripts_styles_and_modules(self):
         for name in ['view.js', 'view.mjs', 'view.css']:
             self.write(name, 'version one')

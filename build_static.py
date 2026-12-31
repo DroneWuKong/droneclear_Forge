@@ -486,6 +486,14 @@ def inject_adapter(html, depth=0):
 
 _ASSET_HASH_CACHE = {}
 
+# An edge can return the previous screening API even under a new ?v= value.
+# Keep the original files for existing links and give the coupled review
+# scripts and stylesheet distinct paths whenever their contents change.
+_REVIEW_ASSETS = frozenset('static/' + name for name in (
+    'catalog-screening.js', 'builder-values.js', 'part-research.js', 'suppliers.js',
+    'build-review.js', 'build-review-ui.js', 'build-review.css',
+))
+
 
 def _asset_version(rel_path):
     """8-char content hash of a built /static asset, or None if absent."""
@@ -517,6 +525,12 @@ def add_asset_cache_busters(html):
         v = _asset_version(rel)
         if not v:
             return m.group(0)
+        if rel in _REVIEW_ASSETS:
+            source = Path(BUILD_DIR, rel)
+            fingerprint = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+            target = source.with_name(f'{source.stem}.{fingerprint}{source.suffix}')
+            shutil.copyfile(source, target)
+            rel = target.relative_to(BUILD_DIR).as_posix()
         parsed = urlsplit(prefix + rel + unescape(suffix))
         query = [(k, value) for k, value in parse_qsl(parsed.query, keep_blank_values=True) if k != 'v']
         query.append(('v', v))
