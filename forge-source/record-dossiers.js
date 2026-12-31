@@ -243,10 +243,19 @@
   function resolveRecord(records, query, kind) {
     const rows = Array.isArray(records) ? records : [];
     const raw = String(query == null ? '' : query).trim();
+    const fields = kind === 'platform' ? PLATFORM_ID_FIELDS : COMPONENT_ID_FIELDS;
+    // Dossier links carry the original ID. Search normalization can erase
+    // punctuation and non-Latin characters that distinguish those IDs.
+    if (raw) {
+      const literal = rows.filter(row => String(firstValue(row, fields) ?? '').trim() === raw);
+      if (literal.length) {
+        return { record: literal.length === 1 ? literal[0] : null, matches: literal,
+          ambiguous: literal.length > 1, match_type: 'id' };
+      }
+    }
     const wanted = normalize(raw);
     if (!wanted) return { record: null, matches: [], ambiguous: false, match_type: 'none' };
 
-    const fields = kind === 'platform' ? PLATFORM_ID_FIELDS : COMPONENT_ID_FIELDS;
     const exactId = rows.filter(row => fields.some(field => normalize(row && row[field]) === wanted));
     if (exactId.length === 1) return { record: exactId[0], matches: exactId, ambiguous: false, match_type: 'id' };
     if (exactId.length > 1) return { record: null, matches: exactId, ambiguous: true, match_type: 'id' };

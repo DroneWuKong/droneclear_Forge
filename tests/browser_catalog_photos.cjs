@@ -10,6 +10,9 @@ const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
 const samples = new Map([
   ['part:FC-UA-603700-Галичина-v4', /VTX\.in\.ua.*illustrative/],
+  ['part:DET-UA-Кояш-Кояш', /VTX\.in\.ua.*illustrative/],
+  ['part:MTR-EU-B7EFDD019FF3BE3A', /Manufacturer or supplier listing/],
+  ['part:RX-MAFIA-BAYCKRC-dual-core', /VTX\.in\.ua.*illustrative/],
   ['model:DM-0056', /Photo by SYPAQ/],
   ['model:MDL-2068', /SAMS-T-MINI.*family example/],
   ['part:MTR-1023-K1155', /Supplier listing for this option/],

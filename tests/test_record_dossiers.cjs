@@ -76,6 +76,20 @@ test('platform normalization creates stable identifiers and preserves structured
   assert.equal(records.platformUrl(platform), '/dossier/?platform=PLAT-001');
 });
 
+test('dossier links preserve literal IDs before fuzzy matching', () => {
+  const rows = ['DET-UA-Кояш-Кояш', 'DET-UA-БАБАЙ-Видун', 'Дзиґа', 'RX-Core', 'RX-Core-', 'FC-A+B']
+    .map(pid => ({pid}));
+  for (const row of rows) {
+    const url = new URL(records.componentUrl(row), 'https://uas-forge.com');
+    const result = records.resolveRecord(rows, url.searchParams.get('component'), 'component');
+    assert.equal(result.record, row);
+    assert.equal(result.match_type, 'id');
+  }
+  assert.equal(records.resolveRecord(rows, 'RX Core', 'component').ambiguous, true);
+  assert.equal(records.resolveRecord([...rows, {...rows[0]}], rows[0].pid, 'component').ambiguous, true);
+  assert.equal(records.resolveRecord(rows, ' ', 'component').record, null);
+});
+
 test('record resolution prefers exact identifiers and refuses ambiguous names', () => {
   const exact = records.resolveRecord(components, 'FC-001', 'component');
   assert.equal(exact.record.pid, 'FC-001');
