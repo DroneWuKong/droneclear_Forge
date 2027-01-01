@@ -9,6 +9,11 @@ const forge='https://uas-forge.com',patterns='https://uas-patterns.com';
 const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
 const samples = new Map([
+  ['model:DM-87', /Shared model photo by Firestorm/],
+  ['model:MDL-2255', /FireFLY6 PRO.*DroneTrader/],
+  ['part:MTR-1058', /Shared supplier image.*unconfirmed/],
+  ['part:OF-1015', /Hardware reference.*unconfirmed/],
+  ['part:SPARE-AI-107A05C38EA2F27C', /shared across options/],
   ['model:MDL-2041', /Overkill FPV series.*陳涵書/],
   ['model:MDL-2175', /IF1000 Hexacopter/],
   ['model:MDL-2261', /Sentaero VLOS.*illustration/],
@@ -109,7 +114,7 @@ async function run(browser,width) {
       const [kind,id]=key.split(':');
       const row=records.get(key);
       await goto(forge+'/dossier/?'+(kind==='part'?'component':'platform')+'='+id);
-      if (['shared_variant','dedicated','cross_listing','family','family_example','option_listing'].includes(row.method)) {
+      if (['shared_variant','supplier_example','reference','dedicated','cross_listing','family','family_example','option_listing'].includes(row.method)) {
         const frame=page.locator('main catalog-photo button');
         await frame.waitFor();
         assert.equal(await frame.getAttribute('aria-description'),row.caption);

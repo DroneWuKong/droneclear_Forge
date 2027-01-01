@@ -28,6 +28,10 @@ test('photo references have provenance, dimensions and one owner per component i
           assert.match(new URL(row.listing).search,/^\?variant=\d+$/);
           assert.notEqual(new URL(row.source).hostname,new URL(row.listing).hostname);
           assert.match(row.caption,/illustrative/);
+        } else if (row.method==='reference') {
+          assert.ok(row.make && !row.catalog_variant && !row.variant_ids);
+          if (row.listing) assert.equal(new URL(row.listing).protocol,'https:');
+          assert.match(row.caption,/Hardware reference.*unconfirmed/);
         } else if (row.method==='directory') {
           assert.equal(row.listing,'');
           assert.ok(row.make);
@@ -92,6 +96,22 @@ test('photo references have provenance, dimensions and one owner per component i
             assert.equal(a.pathname.split('/').pop(),b.pathname.split('/').pop());
             assert.ok(ref.photos.some(p=>p.url===photo.url && p.sha256===photo.sha256));
             continue;
+          }
+          if (row.method==='supplier_example') {
+            const u=new URL(row.listing);
+            assert.equal(row.listing,row.source);
+            assert.equal(u.host,'www.getfpv.com');
+            assert.equal(u.search,'');
+            assert.equal(row.photos.length,1);
+            assert.ok(photo.url.startsWith('https://cdn-v2.getfpv.com/media/catalog/product/'));
+            assert.match(row.caption,/Shared supplier image.*unconfirmed/);
+            let name=row.name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g,' ');
+            assert.equal(u.pathname.split('/').pop().replace(/-/g,''),name.replace(/[^a-z0-9]/g,'')+'.html');
+            if (key.startsWith('part:MTR-') && name.match(/\d+kv\b/g)?.length===1)
+              name=name.replace(/\d+kv\b/,'{kv}');
+            if (row.make==='Gemfan')
+              name=name.replace(/^(gemfan [56]x3) (?:nylon glass fiber propeller|propeller - 2 blade) (\(set of 4 - (?:green|orange)\))$/,'$1 $2');
+            owner=JSON.stringify([row.method,row.make,name]);
           }
           if (row.method==='shared_variant') {
             const u=new URL(row.listing);
