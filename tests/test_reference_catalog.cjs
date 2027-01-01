@@ -35,3 +35,13 @@ test('Model-only motors cannot supply or receive an alternative recommendation',
   assert.deepEqual(dossiers.candidateAlternatives(regular,parts,'component'),[]);
   assert.deepEqual(dossiers.candidateAlternatives(reference,parts,'component'),[]);
 });
+test('Direct Builder loading excludes references from both the grid and flat search',()=>{
+  const html=fs.readFileSync(require.resolve('../forge-source/index.html'),'utf8');
+  const start=html.indexOf('// The category grid and filters');
+  const end=html.indexOf('// Retain missing IDs',start);
+  assert.ok(start>=0 && end>start);
+  const ctx={DB:{components:{motors:parts}},allParts:[]};
+  vm.runInNewContext(html.slice(start,end),ctx);
+  assert.deepEqual(ctx.DB.components.motors,[regular]);
+  assert.deepEqual(Array.from(ctx.allParts,p=>p.pid),[regular.pid]);
+});
