@@ -834,7 +834,7 @@ async function loadRAG() {
         if (!Array.isArray(parts)) continue;
         ragStats.categories.add(cat);
         for (const item of parts) {
-          if (!item || typeof item !== 'object') continue;
+          if (!item || item.model_only || typeof item !== 'object') continue;
           ragStats.components++;
           const textParts = [item.name, item.manufacturer, item.description, item.category,
             item.pid, item.protocol, item.firmware, ...(item.tags || []),
@@ -3445,6 +3445,7 @@ function buildGapDbContext(a, b) {
   for (const [cat, items] of Object.entries(components)) {
     if (!Array.isArray(items)) continue;
     for (const item of items) {
+      if (item.model_only) continue;
       const name = (item.name || item.model || '').toLowerCase();
       if (name.includes(aLow) || name.includes(bLow)) {
         lines.push(`Component [${cat}]: ${item.name || item.model} | ${JSON.stringify(item).slice(0,300)}`);
