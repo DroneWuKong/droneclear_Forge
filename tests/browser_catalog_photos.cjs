@@ -9,6 +9,16 @@ const forge='https://uas-forge.com',patterns='https://uas-patterns.com';
 const target='ANT-EU-DB9FF9A122FC16FC';
 const approved = new Set();
 const samples = new Map([
+  ['model:MDL-2041', /Overkill FPV series.*陳涵書/],
+  ['model:MDL-2175', /IF1000 Hexacopter/],
+  ['model:MDL-2261', /Sentaero VLOS.*illustration/],
+  ['model:MDL-2256', /PRISM Sky in flight/],
+  ['model:DM-0055', /Solar Industries photos via Aaj Tak/],
+  ['model:DM-0069', /CH-901 exhibition display/],
+  ['part:MTR-1023-K1500', /Supplier listing for this option/],
+  ['part:FRM-1035', /Product family.*unconfirmed/],
+  ['part:MTR-1015', /Product family example.*1750KV/],
+  ['part:MTR-AI-86278915F28ECFEC', /Separate listing for this option/],
   ['part:FC-UA-603700-Галичина-v4', /VTX\.in\.ua.*illustrative/],
   ['part:DET-UA-Кояш-Кояш', /VTX\.in\.ua.*illustrative/],
   ['part:MTR-EU-B7EFDD019FF3BE3A', /Manufacturer or supplier listing/],
@@ -99,7 +109,7 @@ async function run(browser,width) {
       const [kind,id]=key.split(':');
       const row=records.get(key);
       await goto(forge+'/dossier/?'+(kind==='part'?'component':'platform')+'='+id);
-      if (['shared_variant','dedicated','cross_listing'].includes(row.method)) {
+      if (['shared_variant','dedicated','cross_listing','family','family_example','option_listing'].includes(row.method)) {
         const frame=page.locator('main catalog-photo button');
         await frame.waitFor();
         assert.equal(await frame.getAttribute('aria-description'),row.caption);
@@ -139,7 +149,7 @@ async function run(browser,width) {
     await page.locator('[data-pid="'+target+'"] .part-details').first().click();
     await inspect('#modal-img-ph',/Matching product listing/);
     await page.keyboard.press('Escape');
-    await page.fill('#search','MTR-1023-K1500');
+    await page.fill('#search','MTR-1006-K1750');
     await page.waitForSelector('.part-details catalog-photo .photo-missing');
     assert.equal(await page.locator('.part-details catalog-photo img').count(),0);
     console.log(width,'PASS Builder and variant isolation');

@@ -18,7 +18,17 @@ test('photo references have provenance, dimensions and one owner per component i
           assert.notEqual(key,'part:'+row.catalog_variant.parent);
           assert.match(row.caption,/illustrative/);
         }
-        if (row.method==='directory') {
+        if (['family','family_example'].includes(row.method)) {
+          assert.ok(row.make && Array.isArray(row.variant_ids) && row.variant_ids.length);
+          assert.equal(row.catalog_variant,undefined);
+          assert.match(row.caption,/Product family/);
+          if (row.listing) assert.equal(new URL(row.listing).protocol,'https:');
+          if (row.method==='family') assert.match(row.caption,/unconfirmed/);
+        } else if (row.method==='option_listing') {
+          assert.match(new URL(row.listing).search,/^\?variant=\d+$/);
+          assert.notEqual(new URL(row.source).hostname,new URL(row.listing).hostname);
+          assert.match(row.caption,/illustrative/);
+        } else if (row.method==='directory') {
           assert.equal(row.listing,'');
           assert.ok(row.make);
           const source=new URL(row.source);
@@ -56,6 +66,17 @@ test('photo references have provenance, dimensions and one owner per component i
         assert.match(photo.sha256,/^[a-f0-9]{64}$/);
         if(index===parts){
           let owner=key;
+          if (row.method==='family_example') {
+            const ref=parts.entries['part:'+row.ref];
+            assert.equal(ref.method,'dedicated');
+            assert.equal('part:'+ref.catalog_variant.parent,key);
+            assert.ok(row.variant_ids.includes(row.ref));
+            assert.equal(row.make,ref.make);
+            assert.equal(row.source,ref.source);
+            assert.ok(row.caption.includes(ref.catalog_variant.label));
+            assert.ok(ref.photos.some(p=>p.url===photo.url && p.sha256===photo.sha256));
+            continue;
+          }
           if (row.method==='cross_listing') {
             const ref=parts.entries['part:'+row.ref];
             assert.ok(ref && !ref.catalog_variant && ref.method!=='cross_listing');
@@ -79,13 +100,13 @@ test('photo references have provenance, dimensions and one owner per component i
             assert.match(row.caption,/shared across options/);
             owner=JSON.stringify(['merchant',u.host,u.pathname,row.make]);
           }
-          if (row.method==='alias') {
+          if (row.method==='alias' || (row.method==='family' && row.listing.startsWith('https://www.getfpv.com/'))) {
             const u=new URL(row.listing);
             assert.equal(u.hostname,'www.getfpv.com');
             assert.equal(u.search,'');
             const slug=u.pathname.split('/').pop();
             assert.match(slug,/^.{8,}\.html$/);
-            owner=JSON.stringify([row.name,row.make,slug]);
+            owner=JSON.stringify([row.name,row.make,slug,row.variant_ids]);
           }
           if (owners.has(photo.sha256)) assert.equal(owners.get(photo.sha256),owner,key);
           owners.set(photo.sha256,owner);
@@ -99,7 +120,9 @@ test('reviewed alias IDs point to specific images and identify illustrative mate
   assert.notDeepEqual(aircraft.entries['model:MDL-2163'].photos,aircraft.entries['model:MDL-2003'].photos);
   assert.match(aircraft.entries['patterns:neros-archer'].caption,/illustration.*Archer 5/);
   assert.match(aircraft.entries['patterns:modalai-seeker'].caption,/unconfirmed/);
-  assert.equal(parts.entries['part:MTR-1023-K1500'],undefined);
+  assert.equal(parts.entries['part:MTR-1006-K1750'],undefined);
+  assert.equal(parts.entries['part:MTR-1023-K1500'].catalog_variant.label,'1500KV');
+  assert.equal(new Set(['1155','1350','1500'].map(k=>parts.entries['part:MTR-1023-K'+k].photos[0].sha256)).size,3);
   assert.equal(parts.entries['part:MTR-1023-K1155'].catalog_variant.label,'1155KV');
   assert.notEqual(parts.entries['part:MTR-1023-K1155'].photos[0].sha256,parts.entries['part:MTR-1023-K1350'].photos[0].sha256);
   assert.equal(parts.entries['part:ANT-EU-DB9FF9A122FC16FC'].photos.length,3);

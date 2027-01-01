@@ -29,8 +29,10 @@
     const name = item.name || item.platform_name;
     const make = item.manufacturer || item.mfr || '';
     const option = group === 'part' && item.catalog_variant;
+    const family = group === 'part' && Array.isArray(item.variant_ids)
+      ? ` data-family="${esc(JSON.stringify(item.variant_ids))}"` : '';
     const binding = option ? ` data-parent="${esc(option.parent)}" data-option="${esc(option.label)}"` : '';
-    return `<catalog-photo data-key="${esc(group+':'+id)}" data-name="${esc(name)}" data-make="${esc(make)}" data-mode="${mode}" data-listing="${esc(group==='part'?item.link:'')}"${binding}></catalog-photo>`;
+    return `<catalog-photo data-key="${esc(group+':'+id)}" data-name="${esc(name)}" data-make="${esc(make)}" data-mode="${mode}" data-listing="${esc(group==='part'?item.link:'')}"${binding}${family}></catalog-photo>`;
   }
   function image(photo, name, lazy=true) {
     const img = new Image();
@@ -146,6 +148,9 @@
       };
       fallback();
       const entry = (await lookup(group))?.[key];
+      if (entry?.method === 'family' || entry?.method === 'family_example') {
+        if (!entry.variant_ids?.length || JSON.stringify(entry.variant_ids) !== this.dataset.family) return;
+      }
       if (entry?.method === 'dedicated' || this.hasAttribute('data-parent')) {
         const variant = entry?.catalog_variant;
         if (entry?.method !== 'dedicated' || !variant?.parent || !variant.label ||
