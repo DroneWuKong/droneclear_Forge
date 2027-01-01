@@ -58,6 +58,13 @@
             if (!response.ok) throw new Error('Catalog unavailable (' + response.status + ')');
             const db = await response.json();
             if (!db?.components) throw new Error('Invalid catalog');
+            // Reference records carry verified identities only. Filter before
+            // indexing so a saved build or PID lookup cannot select them.
+            if (window.document?.documentElement?.dataset?.catalogDirectory !== 'true') {
+                for (const [category, rows] of Object.entries(db.components)) {
+                    if (Array.isArray(rows)) db.components[category] = rows.filter(p => !p?.model_only);
+                }
+            }
             _db = _schema = db;
             if (typeof schemaData !== 'undefined') Object.assign(schemaData, db.components);
             return db;

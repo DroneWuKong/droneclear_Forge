@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="dark" data-catalog-directory="true">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -557,6 +557,11 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         }
     }
 
+    function buildAction(p) {
+        if (p.model_only) return '<span class="spec-tag">Model only</span>';
+        return `<a class="browse-item-build" href="/builder/?b=${encodeURIComponent(ForgeBuilderValues.encode([p.pid]))}">Start build with this part</a>`;
+    }
+
     async function loadCategory(slug) {
         if (allComponents[slug]) return allComponents[slug];
         const res = await fetch('/api/components/?category=' + slug);
@@ -714,7 +719,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
                         <div class="browse-item-pid">${p.pid}</div>
                     </div>
                     <div class="browse-item-price">${price}</div>
-                    <a class="browse-item-build" href="/builder/?b=${encodeURIComponent(ForgeBuilderValues.encode([p.pid]))}">Start build with this part</a>
+                    ${buildAction(p)}
                 </div>`;
             }
             if (filtered.length > 100) {
@@ -1374,7 +1379,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
                     <div class="browse-item-pid">${p.pid || ''}</div>
                     ${tags ? `<div class="spec-tags">${tags}</div>` : ''}
                 </div>
-                <a class="browse-item-build" href="/builder/?b=${encodeURIComponent(ForgeBuilderValues.encode([p.pid]))}">Start build with this part</a>
+                ${buildAction(p)}
             </div>`;
         }).join('');
     }
@@ -1562,7 +1567,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
         const family = p.catalog_variant ? parts.find(x=>x.pid===p.catalog_variant.parent) : p;
         const options = (family?.variant_ids || []).map(id=>{
             const choice = parts.find(x=>x.pid===id);
-            if (!choice?.catalog_variant) return '';
+            if (p.model_only || choice?.model_only || !choice?.catalog_variant) return '';
             const mass = ForgeBuilderValues.weight(choice);
             const price = ForgeBuilderValues.price(choice).amount;
             const text = [choice.catalog_variant.label, mass==null?'mass unknown':mass+' g',
@@ -1577,6 +1582,7 @@ body { font-family:var(--sans); background:var(--bg); color:var(--text); -webkit
             <h2 id="detail-title">${esc(p.name)}</h2>
             <div class="modal-mfr">${p.manufacturer || ''}</div>
             <div class="modal-pid">${p.pid}</div>
+            ${p.model_only ? '<p class="assessment">Model only · Excluded from Builder, sizing and compatibility recommendations.</p>' : ''}
             ${verificationHtml}
             ${optionsHtml}
             ${p.description && p.description !== p.catalog_hardware?.label + ' · ' + p.catalog_hardware?.model

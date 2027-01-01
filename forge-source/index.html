@@ -1073,6 +1073,12 @@ async function init() {
     return;
   }
 
+  // The category grid and filters also read DB.components directly. A
+  // fallback fetch may finish before the adapter has initialized.
+  for (const [cat, parts] of Object.entries(DB.components)) {
+    DB.components[cat] = parts.filter(p => !p.model_only);
+  }
+
   // Build flat parts list
   allParts = [];
   for (const [cat, parts] of Object.entries(DB.components)) {

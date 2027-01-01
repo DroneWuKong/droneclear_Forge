@@ -210,7 +210,7 @@ fetch('/static/forge_database.json',{cache:'no-store'}).then(r=>r.ok?r.json():nu
   document.getElementById('provenance').innerHTML='<b>Parts input revision:</b> '+esc(meta.parts_input_revision||'not recorded')+
     ' · <b>assembly:</b> '+esc(meta.assembly_source||'local reference database')+
     '<br>This configurator uses the parts database; it does not infer its component choices from Gauntlet II results.';
-  for(const cat in db.components)P[cat]=db.components[cat].map(c=>({...c,_cat:cat,
+  for(const cat in db.components)P[cat]=db.components[cat].filter(c=>!c.model_only).map(c=>({...c,_cat:cat,
     _w:(typeof c.weight_g==='number'?c.weight_g:((c.schema_data||{}).weight_g||0)),
     _p:(typeof c.approx_price==='number'?c.approx_price:(c.price_usd||0)),
     _ndaa:(c.ndaa_compliant??c.compliance?.ndaa_compliant)===true&&c.compliance?.ndaa_compliant!==false}));

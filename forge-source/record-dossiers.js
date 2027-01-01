@@ -392,7 +392,7 @@
   }
 
   function candidateAlternatives(record, records, kind, limit) {
-    if (!record) return [];
+    if (!record || record.model_only) return [];
     const max = Number.isFinite(limit) ? Math.max(0, limit) : 8;
     const category = normalize(kind === 'platform'
       ? record.category
@@ -400,6 +400,7 @@
     const currentKey = kind === 'platform' ? platformKey(record) : componentKey(record, record._category || record.category);
     const candidates = [];
     for (const row of records || []) {
+      if (row?.model_only) continue;
       const rowKey = kind === 'platform' ? platformKey(row) : componentKey(row, row._category || row.category);
       if (!rowKey || normalize(rowKey) === normalize(currentKey)) continue;
       const rowCategory = normalize(kind === 'platform' ? row.category : (row._category || row.category));
